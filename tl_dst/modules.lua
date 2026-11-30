@@ -250,6 +250,41 @@ local function build_box2c_common(_, dep)
 end
 
 
+
+
+
+
+local BOX3D_BUILD_DEBUG = "build_debug"
+local BOX3D_BUILD_RELEASE = "build_release"
+
+local function build_box3d_common(_, dep)
+
+
+   find_and_remove_cmake_cache()
+   os.remove("src/libbox3dd.a")
+
+
+
+
+
+   local common = '-DBOX3D_SAMPLES=OFF ' ..
+   '-DBOX3D_UNIT_TESTS=OFF ' ..
+   '-DBOX3D_BENCHMARKS=OFF ' ..
+   '-DBOX3D_DOCS=OFF '
+
+   local variants = {
+      { BOX3D_BUILD_DEBUG, '-DCMAKE_BUILD_TYPE=Debug ' },
+      { BOX3D_BUILD_RELEASE, '-DCMAKE_BUILD_TYPE=RelWithDebInfo ' ..
+'-DBOX3D_VALIDATE=OFF ', },
+   }
+   for _, v in ipairs(variants) do
+      local bdir, flags = v[1], v[2]
+      cmd_do(cmake[dep.target] .. common .. flags .. '-S . -B ' .. bdir)
+      cmd_do(make[dep.target] .. '-C ' .. bdir)
+   end
+end
+
+
 local function build_pcre2_w(_, dep)
    ut.push_current_dir()
    print("build_pcre2_w: dep.dir", dep.dir)
@@ -1652,6 +1687,31 @@ _modules = {
       name = 'box2c',
       git_commit = "d9b573238d334c86b8a36b2a5584a6a741f1363a",
       url = "https://github.com/erincatto/box2d.git",
+      url_action = 'git',
+   },
+
+
+
+   {
+      build = build_box3d_common,
+      copy_for_wasm = true,
+      description = "box3d - объёмный игровой физический движок",
+      dir = "box3d",
+      includes = {
+         "box3d/include",
+      },
+
+
+      libdirs = { "box3d/build_debug/src" },
+      libdirs_release = { "box3d/build_release/src" },
+      links = { "box3dd", "m" },
+      links_release = { "box3d", "m" },
+      links_internal = { "box3dd" },
+      name = 'box3d',
+
+
+      git_commit = "8441b4a06d6d09dcfb0b0f704df4d847d1437b92",
+      url = "https://github.com/erincatto/box3d.git",
       url_action = 'git',
    },
 

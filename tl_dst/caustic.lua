@@ -9,8 +9,6 @@ local glob = require("global")
 local ut = require("utils")
 local remove_last_backslash = ut.remove_last_backslash
 
-
-
 local lua_ver = "5.4"
 local e = glob.env_instance()
 assert(e.path_caustic)
@@ -746,8 +744,6 @@ local function _dependency_init(dep)
    end
    ut.pop_dir()
 end
-
-
 
 
 

@@ -21,4 +21,6 @@ return {
     { url = "https://github.com/nagolove/caustic-test-tmr.git",     dir = "caustic-test-tmr" },
     --{ url = "", dir = "caustic-test-render" },
     { url = "https://github.com/nagolove/caustic-test-vfs.git", dir = "caustic-test-vfs" },
+    { url = "", dir = "caustic-test-test-demo" },
+    { url = "", dir = "caustic-test-b3" },
 }

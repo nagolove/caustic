@@ -249,6 +249,41 @@ local function build_box2c_common(_: Env, dep: Dependency)
     end
 end
 
+-- Каталоги сборок box3d вне исходников, симметрично box2c.
+-- debug   → build_debug/src/libbox3dd.a: без оптимизации, BOX3D_VALIDATE=ON
+--           (включён по умолчанию в CMakeLists, только для debug);
+-- release → build_release/src/libbox3d.a: RelWithDebInfo, без валидации.
+-- Собираются оба сразу; `koh make -r` линкует релизный (links_release).
+local BOX3D_BUILD_DEBUG   = "build_debug"
+local BOX3D_BUILD_RELEASE = "build_release"
+
+local function build_box3d_common(_: Env, dep: Dependency)
+    -- Старая сборка могла пойти в исходниках: убрать её кэш и библиотеку,
+    -- чтобы cmake вне исходников не путался и старый .a не подхватился.
+    find_and_remove_cmake_cache()
+    os.remove("src/libbox3dd.a")
+
+    -- wasm: SIMD (-msimd128 -msse2) и pthread-флаги CMake box3d добавляет
+    -- сам при EMSCRIPTEN + PROJECT_IS_TOP_LEVEL — вручную не дублируем.
+    -- Ядро без внешних зависимостей, enkits не нужен (встроенный
+    -- планировщик: src/scheduler.c, src/parallel_for.c).
+    local common = '-DBOX3D_SAMPLES=OFF ' ..
+        '-DBOX3D_UNIT_TESTS=OFF ' ..
+        '-DBOX3D_BENCHMARKS=OFF ' ..
+        '-DBOX3D_DOCS=OFF '
+
+    local variants: {{string}} = {
+        { BOX3D_BUILD_DEBUG,   '-DCMAKE_BUILD_TYPE=Debug ' },
+        { BOX3D_BUILD_RELEASE, '-DCMAKE_BUILD_TYPE=RelWithDebInfo ' ..
+                               '-DBOX3D_VALIDATE=OFF ' },
+    }
+    for _, v in ipairs(variants) do
+        local bdir, flags = v[1], v[2]
+        cmd_do(cmake[dep.target] .. common .. flags .. '-S . -B ' .. bdir)
+        cmd_do(make[dep.target] .. '-C ' .. bdir)
+    end
+end
+
 
 local function build_pcre2_w(_: Env, dep: Dependency)
     ut.push_current_dir()
@@ -1652,6 +1687,31 @@ _modules = {
         name = 'box2c',
         git_commit = "d9b573238d334c86b8a36b2a5584a6a741f1363a",
         url = "https://github.com/erincatto/box2d.git",
+        url_action = 'git',
+    },
+    -- }}}
+
+    -- {{{ box3d
+    {
+        build = build_box3d_common,
+        copy_for_wasm = true,
+        description = "box3d - объёмный игровой физический движок",
+        dir = "box3d",
+        includes = {
+            "box3d/include",
+        },
+        -- Два варианта (см. build_box3d_common): debug для обычной сборки,
+        -- release (без валидации) для `koh make -r`. libm нужна на linux.
+        libdirs = { "box3d/build_debug/src" },
+        libdirs_release = { "box3d/build_release/src" },
+        links = { "box3dd", "m" },
+        links_release = { "box3d", "m" },
+        links_internal = { "box3dd" },
+        name = 'box3d',
+        -- тег v0.1.0, первый стабильный релиз. Голый main не тянем — API
+        -- box3d молодой и меняется без обратной совместимости.
+        git_commit = "8441b4a06d6d09dcfb0b0f704df4d847d1437b92",
+        url = "https://github.com/erincatto/box3d.git",
         url_action = 'git',
     },
     -- }}}
