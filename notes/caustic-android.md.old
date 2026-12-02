@@ -1,0 +1,160 @@
+# Caustic → Android: этап 1 (тулчейн + модули + build_a)
+
+## Context
+
+Caustic собирается под `linux`, `win`, `wasm` (`tl_src/global.tl:39` —
+`enum Target`). Android-таргета нет: в диспетчере сборки модулей
+(`tl_src/modules.tl` через `caustic.tl:2617`) известны только `build` / `build_w`
+/ `build_win`; нет веток `android` ни в путях, ни в линковке, ни в `obj_*`.
+В `global.tl:159,166` уже стоят закомментированные заглушки
+`--['android'] = ...` — автор закладывался на это.
+
+Состояние машины (проверено):
+- SDK есть: `/opt/android-sdk`, build-tools `34.0.0`; в PATH `adb`, `gradle`,
+  `apksigner`, `aapt2`.
+- **NDK нет**, `platforms/` пуст, `debug.keystore` ещё не сгенерён.
+- `sdkmanager` в PATH — **легаси** (`/opt/android-sdk/tools/bin/sdkmanager`),
+  падает на Java 17 (`NoClassDefFoundError: javax/xml/bind/...`, JAXB вырезан из
+  Java 11+). Нужен `cmdline-tools/latest`.
+
+**Решения (согласованы с пользователем):**
+- Упаковка: **NDK + build-tools, без Gradle** (NativeActivity /
+  `android_native_app_glue`). Команды koh сами зовут `aapt2`/`apksigner`.
+- ABI: **только `arm64-v8a`** (`aarch64-linux-android`), API 24.
+- NDK ставит пользователь руками; пути прописываю в `global.tl`.
+
+Цель этого этапа — довести **caustic** (не hexia) до состояния, когда все нужные
+модули кросс-собираются под android в `modules_android/` и линкуется
+`libcaustic_android.a`. `fopen`/`koh_resource`/`sunvox`/`tinycc` — **не трогаем**.
+Итоговый ориентир последующих этапов — окно с ImGui на устройстве.
+
+## Предусловие: тулчейн (делает пользователь, до правок)
+
+1. Поставить современный cmdline-tools (легаси sdkmanager не работает на Java 17):
+   ```bash
+   yay -S android-sdk-cmdline-tools-latest
+   # → /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager
+   ```
+2. Поставить NDK + платформу:
+   ```bash
+   /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager \
+       --install "ndk;27.2.12479018" "platforms;android-34"
+   ls /opt/android-sdk/ndk/
+   ```
+   (Альтернатива: `yay -S android-ndk`.)
+3. Проверка: `aarch64-linux-android24-clang --version`.
+
+Сообщить мне версию NDK и API level. Без NDK ничего не проверяемо — блокирующий
+шаг. `sudo` для установки не использовать (создаёт root-owned файлы в SDK).
+
+## Подход к этапу
+
+Идём строго по существующему паттерну `linux/wasm/win`, добавляя четвёртую ветку
+`android` везде, где идёт `if/elseif dep.target ==`.
+
+### 1. `tl_src/global.tl` — таргет и тулчейн
+
+- `enum Target` (стр. 39): добавить `"android"`.
+- Карты per-target — добавить ключ `['android']`:
+  - `compiler_c` (155): `<NDK>/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang`
+  - `compiler_cpp` (162): тот же путь, `…clang++`
+  - `ar` (169): `…/llvm-ar`
+  - `cmake` (136): `cmake -DCMAKE_TOOLCHAIN_FILE=<NDK>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 `
+  - `make` (144): `make CC=…clang CXX=…clang++ AR=…llvm-ar `
+- Путь NDK — через одну переменную (env `ANDROID_NDK_HOME` или локальная
+  константа `path_ndk` в `global.tl`), не хардкодить в каждой карте.
+- `env_instance` (≈204): добавить `path_rel_android_third_party =
+  getenv("KOH_MODULE_ANDROID") or "modules_android"` и прописать его в
+  `path_rel_third_party_t` / `path_abs_third_party` для `['android']`.
+
+### 2. Диспетчер и `build_a` — `tl_src/modules.tl` / `caustic.tl`
+
+- `caustic.tl:2617` карта `{Target: TargetBuildFunc}`: добавить
+  `['android'] = 'build_a'`.
+- В `*_common`-функциях сборки добавить ветку `elseif dep.target == 'android'`.
+- Каждому нужному модулю в его таблице зависимостей добавить поле
+  `build_a = build_<mod>_common` (рядом с `build_w`/`build_win`).
+
+### 3. `obj_android` — `tl_src/caustic.tl`
+
+Добавить `android` рядом с существующими `obj_linux/obj_wasm/obj_win`:
+- `mkdir("obj_android")` — стр. 1223, 3381-3383, 4383-4385.
+- `output_dir` ветка `elseif target == 'android' then "obj_android"` — 3667-3673.
+- clean — добавить `rm ./obj_android/*.o` — 4553-4555.
+
+### 4. Линковка артефакта — `tl_src/caustic.tl`
+
+- `project_link` (2975): ветка `android` — артефакт `libcaustic_android.a`
+  (`kind=='static'` → `ar rcs`) или `.so` для app (`-shared`); компилятор
+  `compiler_c['android']`; системные либы android: `-lGLESv2 -lEGL -llog
+  -landroid -lm`, C++ runtime — `c++_static`/`c++_shared` из NDK.
+- `get_ready_l` (475), `get_ready_includes` (2360), `get_ready_deps_defines`
+  (2386), `split_libs_by_linkage` (2489): добавить ветку `android`.
+- `get_ready_links_linux_only` (491): в условии `target=='win' or 'wasm'`
+  добавить `or 'android'` (исключить X11/dl/desktop-only).
+- Сообщения о доступных таргетах (1734) и argparse-choices для `-t`: добавить
+  `android`.
+
+### 5. Список модулей и подход под `target == 'android'`
+
+Ядро для «окна с ImGui» (делаем сейчас):
+
+| Модуль | Тип | Подход android |
+|---|---|---|
+| **raylib** | core | `build_raylib_common`: ветка android → `cd src && make PLATFORM=PLATFORM_ANDROID ANDROID_NDK=<NDK> ANDROID_ARCH=arm64 ANDROID_API_VERSION=24` (GLES, нативный путь raylib) |
+| **cimgui** + **imgui** | core | `build_cimgui_common`: NDK `clang++`, `-fPIC -DPLATFORM_ANDROID`, C++ через `libc++`; GL-бэкенд от raylib (rlImGui/imgui_impl_raylib) |
+| **rlimgui** | glue | копируется (`after_init`), не компилируется — без изменений |
+| **freetype** | core | CMake + `cmake['android']` (шрифты ImGui) |
+| **lua** | core | `build_lua_common`: `make` с NDK `CC`/`AR` |
+| **sol2** | header C++ | без сборки |
+| **box2c** | core | `build_box2c_common`: CMake + `cmake['android']` |
+| **pcre2** | core | CMake + toolchain |
+| **utf8proc, libtess2, md4c, xxhash** | C | CMake/`make` + NDK |
+| **stb, uthash, mum_hash, nanosvg** | header | без сборки |
+
+Откладываем (если потребуются/проблемные — `disabled` или просто без `build_a`):
+`llama_cpp`, `resvg` (уже не линкуется статически), **`sunvox`** (не трогаем),
+**`tcc`/tinycc** (не трогаем), `chipmunk`, `enet`, `enkits`, `wfc`, `remotery`,
+`wormseffect`, `cimplot`, `implot`/`genann` (уже `disabled`), `munit`
+(тест-фреймворк — позже). Правило: проблемный модуль откладываем, не блокируем
+им сборку ядра.
+
+### 6. Команды koh CLI (compile / publish split)
+
+Этап «компиляция» (этот план):
+- `koh init -t android` — клонирование модулей в `modules_android/`
+  (использует `path_rel_third_party_t['android']`).
+- `koh build -t android` — сборка модулей через `build_a`.
+- `koh make -t android` — сборка `libcaustic_android.a` / `.so`.
+
+Этап «публикация» (следующий план, NDK+build-tools, без Gradle):
+- `koh apk -t android` — собрать `.so`, сгенерить `AndroidManifest.xml`,
+  упаковать через `aapt2`, выровнять `zipalign`, подписать `apksigner`
+  **debug-keystore** (`~/.android/debug.keystore`, авто-генерация, пароль
+  `android` — для отладки подписи проблемы нет, release не нужен).
+- `koh deploy -t android` (или `koh run -t android`) — `adb install -r` +
+  `adb logcat`.
+
+## Критические файлы
+
+- `tl_src/global.tl` — `enum Target`, карты тулчейна, пути модулей.
+- `tl_src/modules.tl` — `build_a`-ветки в `*_common`, поля `build_a` у модулей.
+- `tl_src/caustic.tl` — диспетчер (2617), `obj_android`, линковка
+  (`project_link`, `get_ready_*`, `split_libs_by_linkage`), argparse/сообщения.
+- После правок `.tl` — **обязательно `cyan build`** (см. CLAUDE.md), затем
+  пересборка `koh`.
+
+## Проверка (end-to-end этапа 1)
+
+1. Пользователь поставил NDK; `aarch64-linux-android24-clang --version` работает.
+2. `cd ~/caustic && cyan build` без ошибок типов.
+3. `koh init -t android` — `modules_android/` наполнен.
+4. `koh build -t android` — каждый модуль ядра даёт `.a` под arm64
+   (проверить `file modules_android/raylib/src/libraylib.a` → `ARM aarch64`).
+5. `koh make -t android` — компиляция исходников caustic в `obj_android/*.o` и
+   `libcaustic_android.a` без ошибок; `nm`/`ar t` показывает объекты.
+6. Откладываемые модули не ломают сборку ядра.
+
+Окно ImGui на устройстве — отдельный следующий этап (NativeActivity-glue + APK +
+`adb`), здесь не реализуется, но архитектура линковки (`.so`, GLES/EGL/log/android)
+закладывается уже сейчас.
