@@ -1267,6 +1267,19 @@ return {
 
    local gdbinit = "set confirm off\nr\n"
 
+   local agents_md =
+
+   [[# Тест-проект caustic
+
+Тест фреймворка caustic (munit). Исходники — src/, конфиг сборки —
+bld.tl (после правки: `cyan build` в этом каталоге → bld.lua).
+Сборка и запуск: `~/caustic/koh make` и `~/caustic/koh run --no-reset`
+(не голый make). Фреймворк: ~/caustic/src, зависимости: modules_linux.
+Регистрация теста — в ~/caustic/selftest.lua (сделает `koh unit`).
+Подробности: ~/caustic/AGENTS.md (если каталог на месте).
+]]
+
+
    mkdir(test_dir)
    ut.push_current_dir()
    chdir(test_dir)
@@ -1288,6 +1301,10 @@ return {
 
    f = io.open(".gdbinit", "w")
    f:write(gdbinit)
+   f:close()
+
+   f = io.open("AGENTS.md", "w")
+   f:write(agents_md)
    f:close()
 
    printc("%{green}создан каталог " .. test_dir .. "%{reset}")
