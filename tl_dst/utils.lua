@@ -798,27 +798,94 @@ local function _remove(path, dirnames)
    pop_dir()
 end
 
-local function _write_file_bak(
-   fname, data, bak_cnt)
 
-   local b = io.open(fname, "r")
 
-   local max_bak <const> = 3
-   if bak_cnt >= max_bak then
-      local baks = fname
-      for _ = 1, max_bak do
-         baks = baks .. ".bak"
-      end
-      local cmd = format("rm %s", baks)
-      if not cmd_try(cmd) then
-         return false
+local function mkdir_p(path)
+   if path == "" then
+      return true
+   end
+   local cur = "."
+   if string.sub(path, 1, 1) == "/" then
+      cur = ""
+   end
+   for part in string.gmatch(path, "[^/]+") do
+      cur = cur .. "/" .. part
+      if not lfs.attributes(cur) then
+         local ok, errmsg = lfs.mkdir(cur)
+         if not ok then
+            print("mkdir_p:", cur, errmsg)
+            return false
+         end
       end
    end
+   return true
+end
+
+
+
+
+local function bak_dir()
+   local dir = os.getenv("KOH_BAK_DIR")
+   if not dir or dir == "" then
+      dir = (os.getenv("HOME") or ".") .. "/.cache/koh-bak"
+   end
+   mkdir_p(dir)
+   return dir
+end
+
+
+
+
+
+
+
+local function bak_path(fname)
+   local cwd = lfs.currentdir()
+   local base = string.match(cwd, "([^/]+)$") or cwd
+   local clean = (string.gsub(fname, "/", "_"))
+   local ts = os.date("%Y%m%d_%H%M%S")
+   local path = format(
+   "%s/%s-%s-%s.bak", bak_dir(), base, clean, ts)
+
+   local num = 1
+   while lfs.attributes(path) do
+      num = num + 1
+      path = format(
+      "%s/%s-%s-%s-%d.bak", bak_dir(), base, clean, ts, num)
+
+   end
+   return path
+end
+
+
+
+local function bak_dir_path(dirname)
+   local ts = os.date("%Y%m%d_%H%M%S")
+   local path = format("%s/%s-%s", bak_dir(), dirname, ts)
+   local num = 1
+   while lfs.attributes(path) do
+      num = num + 1
+      path = format("%s/%s-%s-%d", bak_dir(), dirname, ts, num)
+   end
+   return path
+end
+
+
+
+
+local function write_file_bak(fname, data)
+   local b = io.open(fname, "r")
 
    if b then
       local t = b:read("all")
       b:close()
-      if not _write_file_bak(fname .. ".bak", t, bak_cnt + 1) then
+      local path = bak_path(fname)
+      local bf = io.open(path, "w")
+      if bf then
+         bf:write(t)
+         bf:close()
+      else
+         print("write_file_bak: could not write", path)
          return false
       end
    end
@@ -830,10 +897,6 @@ local function _write_file_bak(
    end
 
    return true
-end
-
-local function write_file_bak(fname, data)
-   return _write_file_bak(fname, data, 0)
 end
 
 local function task_get_source(task)
@@ -964,6 +1027,9 @@ return {
    remove_last_backslash = remove_last_backslash,
    paste_from_one_to_other = paste_from_one_to_other,
    write_file_bak = write_file_bak,
+   bak_dir = bak_dir,
+   bak_path = bak_path,
+   bak_dir_path = bak_dir_path,
    task_get_source = task_get_source,
    task_get_D = task_get_D,
    task_get_includes = task_get_includes,

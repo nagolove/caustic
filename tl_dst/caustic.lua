@@ -3119,7 +3119,9 @@ local function backup(dep)
 
    print('backup')
    print('currentdir', lfs.currentdir())
-   local backup_name = dep.name .. ".bak"
+
+
+   local backup_name = ut.bak_dir_path(dep.name)
 
 
 
@@ -3139,7 +3141,8 @@ local function backup(dep)
 
 
 
-   local cmd = "rsync -a --info=progress2 " .. dep.name .. " " .. backup_name
+   local cmd = "rsync -a --info=progress2 " .. dep.name .. " " ..
+   shq(backup_name)
 
    cmd_do(cmd)
    print("cmd", cmd)
@@ -3226,7 +3229,10 @@ function actions.compile_flags(_args)
 
    end
 
-   cmd_do("cp compile_flags.txt compile_flags.txt.bak")
+
+   cmd_do(
+   format("cp compile_flags.txt %s", shq(ut.bak_path("compile_flags.txt"))))
+
    local f = io.open("compile_flags.txt", "w")
    assert(f)
 
@@ -4835,7 +4841,13 @@ function actions.compile_commands(_args)
 
    local attrib_cc = lfs.attributes("compile_commands.json")
    if attrib_cc and attrib_cc.mode == 'file' then
-      cmd_do("cp compile_commands.json compile_commands.json.bak")
+
+      cmd_do(
+      format(
+      "cp compile_commands.json %s",
+      shq(ut.bak_path("compile_commands.json"))))
+
+
    end
 
    local cfgs, _ = search_and_load_cfgs_up("bld.lua")
