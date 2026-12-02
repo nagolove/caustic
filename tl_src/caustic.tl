@@ -1637,7 +1637,6 @@ int main(int argc, char **argv) {
 
     InitAudioDevice();
 
-    sfx_init();
     koh_music_init();
     koh_render_init();
 
@@ -1673,7 +1672,6 @@ int main(int argc, char **argv) {
     koh_render_shutdown();
     koh_common_shutdown();
     sc_shutdown();
-    sfx_shutdown();
     inotifier_shutdown();
     rlImGuiShutdown();
     CloseWindow();
