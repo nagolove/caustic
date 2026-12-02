@@ -25,3 +25,14 @@ nohup.out
 #.*
 gen_height_textures
 godbolt.c
+# --- генерируемые артефакты и vendored-зависимости ---
+__pycache__/
+.cache/
+cppcheck-cache/
+snapshot.lua
+mkd_chunks.lua
+*.tmp
+*.bak.*
+koh_src/lua*/
+koh_src/blake3_c/
+koh_src/hnswlib/
