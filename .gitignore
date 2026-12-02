@@ -36,3 +36,6 @@ mkd_chunks.lua
 koh_src/lua*/
 koh_src/blake3_c/
 koh_src/hnswlib/
+# --- генераты gen_tl_dst.sh (вшивка в koh_static) ---
+koh_src/tl_dst.h
+koh_src/tl_dst_inc.h

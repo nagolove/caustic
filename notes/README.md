@@ -15,3 +15,4 @@
 | koh_build_fix_cimgui.md | Рабочая заметка: фикс сборки cimgui | архив |
 | shallo-clone-with-test.md | Рабочая заметка: shallow-клон и тесты | архив |
 | CLAUDE.md | Прежняя документация репозитория | архив, заменена AGENTS.md |
+| caustic.lua | До-Teal монолитная сборочная система | архив, заменена tl_src/tl_dst |
