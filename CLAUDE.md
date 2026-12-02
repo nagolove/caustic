@@ -24,6 +24,8 @@ C-фреймворк для 2D-игр на raylib + ImGui.
 - `koh_src/` — исходники libkoh (C++)
 - `tl_src/` — система сборки (Teal/Lua)
 - `modules_linux/`, `modules_wasm/`, `modules_windows/` — зависимости
+- `legacy/` — законсервированные исходники (не собираются)
+- `notes/` — архив идей и рабочих заметок (не документация)
 
 ## Стиль кода
 
@@ -36,7 +38,7 @@ C-фреймворк для 2D-игр на raylib + ImGui.
 
 ## Архитектура
 
-- ECS: `koh_ecs.h`, `koh_components.h`
+- ECS: `koh_ecs.h` (старая версия — `legacy/`, не собирается)
 - Сцены: `koh_stages.h` (init/enter/leave/draw/update/gui)
 - Физика: `koh_b2.h` (Box2C интеграция)
 - Ввод: `koh_input.h` (клавиатура, мышь, геймпад)
