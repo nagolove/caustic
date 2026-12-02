@@ -1035,9 +1035,11 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
       summary = "собрать и запустить тесты из selftest.lua",
       options = {
          { "--timeout", "секунд на запуск одного теста (по умолчанию 120)" },
+         { "-n --name", "прогнать только один тест (имя каталога, см. --list)" },
       },
       flags = {
          { "-f --full", "также внутренние тесты koh (tests/*.sh)" },
+         { "--list", "показать зарегистрированные тесты и выйти" },
       },
    },
    selftest_status = {
@@ -1080,6 +1082,7 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
 
 
 local actions = {}
+
 
 
 
@@ -2137,6 +2140,43 @@ local function selftest_scripts(results)
    end
 end
 
+
+
+local function selftest_list(nodes, base)
+   if #nodes == 0 then
+      printc("%{yellow}тесты не зарегистрированы%{reset}")
+      return
+   end
+   for _, node in ipairs(nodes) do
+      local cloned
+      if lfs.attributes(base .. "/" .. node.dir) then
+         cloned = "cloned"
+      else
+         cloned = "missing"
+      end
+      print(format("%s  [%s]  %s", node.dir, cloned, node.url))
+   end
+   print(format("всего тестов: %d", #nodes))
+end
+
+
+
+local function selftest_filter(nodes, name)
+   local filtered = {}
+   local names = {}
+   for _, node in ipairs(nodes) do
+      if node.dir == name then
+         insert(filtered, node)
+      end
+      insert(names, node.dir)
+   end
+   if #filtered == 0 then
+      die("selftest: тест '" .. name .. "' не найден. Доступные:\n  " ..
+      table.concat(names, "\n  "))
+   end
+   return filtered
+end
+
 function actions.selftest(_args)
    local selftest_fname = e.path_caustic .. "/selftest.lua"
    local timeout_s = (tonumber(_args.timeout) or 120)
@@ -2148,6 +2188,17 @@ function actions.selftest(_args)
    local ok, errmsg = pcall(function()
       local nodes = load_test_nodes(selftest_fname)
       local results = {}
+
+
+      if _args.list then
+         selftest_list(nodes, base)
+         return
+      end
+
+
+      if _args.name then
+         nodes = selftest_filter(nodes, _args.name)
+      end
 
 
       if _args.full then

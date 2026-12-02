@@ -1035,9 +1035,11 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
         summary = "собрать и запустить тесты из selftest.lua",
         options = {
             { "--timeout", "секунд на запуск одного теста (по умолчанию 120)" },
+            { "-n --name", "прогнать только один тест (имя каталога, см. --list)" },
         },
         flags = {
             { "-f --full", "также внутренние тесты koh (tests/*.sh)" },
+            { "--list", "показать зарегистрированные тесты и выйти" },
         },
     },
     selftest_status = {
@@ -1095,6 +1097,7 @@ local record Args
     profiling: boolean  -- профилировка времени сборки
     verbose: boolean    -- подробный вывод
     full: boolean       -- deps, profile, selftest: подробно/всё
+    list: boolean       -- selftest: показать зарегистрированные тесты
     g: boolean          -- projects_status: git status вместо lazygit
     build: boolean      -- publish/itch: пересобрать wasm перед выкладкой
     yes: boolean        -- publish: не спрашивать подтверждения перед push
@@ -2137,6 +2140,43 @@ local function selftest_scripts(results: {SelftestResult})
     end
 end
 
+-- Инвентаризация тестов из selftest.lua без их запуска (--list):
+-- по строке на тест: каталог, статус клона и url.
+local function selftest_list(nodes: {TestNode}, base: string)
+    if #nodes == 0 then
+        printc("%{yellow}тесты не зарегистрированы%{reset}")
+        return
+    end
+    for _, node in ipairs(nodes) do
+        local cloned: string
+        if lfs.attributes(base .. "/" .. node.dir) then
+            cloned = "cloned"
+        else
+            cloned = "missing"
+        end
+        print(format("%s  [%s]  %s", node.dir, cloned, node.url))
+    end
+    print(format("всего тестов: %d", #nodes))
+end
+
+-- Оставить из nodes только тест с именем каталога name. Когда такого
+-- нет — фатальная ошибка со списком доступных тестов.
+local function selftest_filter(nodes: {TestNode}, name: string): {TestNode}
+    local filtered: {TestNode} = {}
+    local names: {string} = {}
+    for _, node in ipairs(nodes) do
+        if node.dir == name then
+            insert(filtered, node)
+        end
+        insert(names, node.dir)
+    end
+    if #filtered == 0 then
+        die("selftest: тест '" .. name .. "' не найден. Доступные:\n  "
+            .. table.concat(names, "\n  "))
+    end
+    return filtered
+end
+
 function actions.selftest(_args: Args)
     local selftest_fname = e.path_caustic .. "/selftest.lua"
     local timeout_s = (tonumber(_args.timeout) or 120) as integer
@@ -2148,6 +2188,17 @@ function actions.selftest(_args: Args)
     local ok, errmsg: boolean, string = pcall(function()
         local nodes = load_test_nodes(selftest_fname)
         local results: {SelftestResult} = {}
+
+        -- --list: только инвентаризация, без запуска тестов
+        if _args.list then
+            selftest_list(nodes, base)
+            return
+        end
+
+        -- -n: прогон только одного теста по имени каталога
+        if _args.name then
+            nodes = selftest_filter(nodes, _args.name)
+        end
 
         -- --full: сначала тесты самой системы сборки
         if _args.full then
