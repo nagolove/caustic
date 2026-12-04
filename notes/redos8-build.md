@@ -93,6 +93,36 @@ lua5.4, собрал premake5 из исходников, проверил tl/cya
 15 ГБ): dnf честно упал на libuuid-devel с "Disk Requirements" —
 поведение корректное, место освобождено, прогон повторён.
 
+## Uninstall (--uninstall)
+
+`install-deps.sh --uninstall [--remove-packages]`:
+
+- **$HOME (безопасно):** `luarocks remove --tree=~/.luarocks
+  --force-fast` ровно 11 наших рока; из `~/.bashrc` — только 3 наших
+  строки (grep -vF, чужие не совпадают);
+- **/usr/local/bin:** по манифесту `~/.cache/koh/install-deps.manifest`
+  (install дописывает токены на каждое своё действие: symlink
+  lua5.4/fd, premake5). Чужой premake5/lua5.4 не отличить — не
+  трогаем; для до-манифестных установок symlink-эвристика (наш
+  lua5.4 всегда symlink на системный lua);
+- **пакеты — только с `--remove-packages`:** python3, curl,
+  ca-certificates исключены из списка (системные: dnf/apt написаны
+  на python3; старый список целиком заставлял dnf отказывать
+  «removing protected packages: dnf, systemd», а apt молча сносил
+  curl). dnf-список фильтруется rpm -q + `--skip-broken`; хвост
+  вытянутых зависимостей (~150 пакетов) остаётся — печатается
+  подсказка autoremove;
+- идемпотентен, повторный запуск — exit 0.
+
+Протестировано в docker (2026-12-04): РЕД ОС 8.0.3 и ubuntu:24.04 —
+install → uninstall (ассерты: роки/bashrc/symlink/premake5, пакеты
+целы) → повторный uninstall → `--remove-packages` (наш список снесён,
+python3/curl/ca-certificates целы) → переустановка → полный конвейер
+(cyan build → init → build → make, зелёный) → сценарий «чужое не
+трогаем»: пользовательский рок (middleclass), свой бинарник lua5.4,
+свой premake5, свои строки bashrc — всё сохранено после uninstall,
+наш след удалён полностью.
+
 ## CI-джоба (следующая фаза)
 
 Сработавший рецепт — джоба `build-redos8` в `.github/workflows/ci.yml`

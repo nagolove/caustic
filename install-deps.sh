@@ -15,6 +15,16 @@
 # Проверено на РЕД ОС 8.0.3 (образ registry.red-soft.ru/ubi8/ubi:8.0.3-261201).
 # Для openSUSE/SUSE и Arch — caustic-setup.sh (setup_suse / setup_arch).
 #
+# Удаление:
+#   --uninstall                — убрать следы установки: роки (--local),
+#                               строки в ~/.bashrc, наши symlink и
+#                               premake5 в /usr/local/bin (по манифесту
+#                               ~/.cache/koh/install-deps.manifest)
+#   --uninstall --remove-packages — дополнительно удалить системные
+#                               пакеты Tier 1–3 (ОСТОРОЖНО: снесёт и то,
+#                               что стояло до caustic; по умолчанию пакеты
+#                               не трогаются, печатается готовая команда)
+#
 # Внешние утилиты (lazygit, AMDuProf, lmstudio) НЕ
 # устанавливаются автоматически — их нет в репозиториях. См. README.md и
 # финальный блок echo в конце скрипта.
@@ -33,18 +43,26 @@ set -euo pipefail
 #   --yes/-y      — неинтерактивный режим (для CI): не задавать вопросов
 #   --with-cross  — дополнительно ставить Tier 4 (кросс-компиляция WASM/Win)
 #   --distro D    — ветка дистрибутива: auto|ubuntu|debian|redos
+#   --uninstall   — вместо установки: убрать следы установки
+#   --remove-packages — с --uninstall: удалить и системные пакеты
 ASSUME_YES=0
 WITH_CROSS=0
 DISTRO="auto"
+UNINSTALL=0
+REMOVE_PACKAGES=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -y|--yes)     ASSUME_YES=1 ;;
         --with-cross) WITH_CROSS=1 ;;
         --distro)     DISTRO="${2:?Ошибка: --distro требует значение}"; shift ;;
         --distro=*)   DISTRO="${1#*=}" ;;
+        --uninstall)  UNINSTALL=1 ;;
+        --remove-packages) REMOVE_PACKAGES=1 ;;
         -h|--help)
             echo "Usage: install-deps.sh [--yes] [--with-cross]"
             echo "                      [--distro auto|ubuntu|debian|redos]"
+            echo "       install-deps.sh --uninstall [--remove-packages]"
+            echo "                        [--distro ...] [--yes]"
             exit 0
             ;;
         *) echo "Неизвестный аргумент: $1"; exit 1 ;;
@@ -102,6 +120,27 @@ else
 fi
 
 LUA_VER="5.4"
+
+# {{{ Манифест действий install — точная база для --uninstall
+
+# Install дописывает сюда токен после каждого опционального действия
+# (создание symlink, установка premake5). Uninstall удаляет файлы ТОЛЬКО
+# по записям манифеста — чужие premake5/lua5.4 не трогаются. Для
+# установок, сделанных до появления манифеста, есть запасная эвристика
+# (см. uninstall_local_bin) с явными сообщениями о каждом решении.
+MANIFEST_DIR="$HOME/.cache/koh"
+MANIFEST_FILE="$MANIFEST_DIR/install-deps.manifest"
+
+manifest_add() {
+    mkdir -p "$MANIFEST_DIR"
+    echo "$(date +%Y-%m-%dT%H:%M:%S) $1" >> "$MANIFEST_FILE"
+}
+
+manifest_has() {
+    [ -f "$MANIFEST_FILE" ] && grep -qF "$1" "$MANIFEST_FILE"
+}
+
+# }}}
 
 # {{{ setup_ubuntu — apt-ветка (Ubuntu/Debian), поведение как раньше
 
@@ -210,6 +249,7 @@ if ! command -v fd &>/dev/null; then
     if command -v fdfind &>/dev/null; then
         echo "Создание symlink: /usr/local/bin/fd -> $(command -v fdfind)"
         $SUDO ln -sf "$(command -v fdfind)" /usr/local/bin/fd
+        manifest_add "created-symlink:/usr/local/bin/fd"
     else
         echo "Внимание: fdfind не найден после установки fd-find."
     fi
@@ -262,6 +302,7 @@ if ! command -v lua5.4 &>/dev/null; then
     if command -v lua &>/dev/null && lua -v 2>&1 | grep -q "Lua 5\.4"; then
         echo "Создание symlink: /usr/local/bin/lua5.4 -> $(command -v lua)"
         $SUDO ln -sf "$(command -v lua)" /usr/local/bin/lua5.4
+        manifest_add "created-symlink:/usr/local/bin/lua5.4"
     else
         echo "Внимание: Lua 5.4 не найден — symlink lua5.4 не создан."
     fi
@@ -463,6 +504,7 @@ premake5_ubuntu() {
     if curl -fsSL -o "$_PREMAKE_TMP/$_PREMAKE_TARBALL" "$_PREMAKE_URL"; then
         tar -xzf "$_PREMAKE_TMP/$_PREMAKE_TARBALL" -C "$_PREMAKE_TMP"
         $SUDO install -m755 "$_PREMAKE_TMP/premake5" /usr/local/bin/premake5
+        manifest_add "installed-premake5:/usr/local/bin/premake5"
         echo "Установлен: $(premake5 --version 2>&1 | head -1)"
     else
         echo "Ошибка: не удалось скачать premake5."
@@ -491,6 +533,7 @@ premake5_redos() {
             $SUDO install -m755 \
                 "$_TMP/premake-core/bin/release/premake5" \
                 /usr/local/bin/premake5
+            manifest_add "installed-premake5:/usr/local/bin/premake5"
             echo "Установлен: $(premake5 --version 2>&1 | head -1)"
         else
             echo "Ошибка: bootstrap-сборка premake5 не удалась."
@@ -503,6 +546,237 @@ premake5_redos() {
 
     rm -rf "$_TMP"
 }
+
+# }}}
+
+# {{{ uninstall — удаление следов установки
+
+# Роки ставились --local в ~/.luarocks; у `luarocks remove` нет флага
+# --local, дерево задаётся через --tree. --force-fast: часть наших рока
+# была зависимостями других (ansicolors/argparse — депы tl/cyan), без
+# него luarocks отказывается удалять. Чужие роки не входят в список
+# и не трогаются.
+uninstall_rocks() {
+    echo
+    echo "=== Удаление Lua-модулей (luarocks, --local) ==="
+    if ! command -v luarocks &>/dev/null; then
+        echo "luarocks недоступен (lua/luarocks уже удалены?) — пропуск."
+        echo "Ручная зачистка: rm -rf ~/.luarocks (удалит и ваши роки!)."
+        return 0
+    fi
+    local rock
+    for rock in lua-curl serpent tl cyan inspect tabular ansicolors \
+                luafilesystem luv dkjson argparse; do
+        if luarocks --lua-version="$LUA_VER" show --local "$rock" \
+            >/dev/null 2>&1
+        then
+            if luarocks --lua-version="$LUA_VER" remove --force-fast \
+                --tree="$HOME/.luarocks" "$rock" >/dev/null 2>&1
+            then
+                echo "  удалён: $rock"
+            else
+                echo "  НЕ удалён: $rock (ошибка luarocks, см. выше)"
+            fi
+        fi
+    done
+}
+
+# Из ~/.bashrc убираем ТОЛЬКО строки, которые дописывает этот скрипт
+# (grep -vF по точному совпадению) — любые пользовательские строки
+# не совпадают с образцами и остаются на месте.
+uninstall_bashrc() {
+    echo
+    echo "=== ~/.bashrc: удаление строк, добавленных install-deps.sh ==="
+    local f="$HOME/.bashrc"
+    [ -f "$f" ] || { echo "$f не найден — пропуск."; return 0; }
+    local tmp
+    tmp=$(mktemp)
+    grep -vF \
+        -e 'export CAUSTIC_PATH="$HOME/caustic"' \
+        -e 'export PATH="$CAUSTIC_PATH:$PATH"' \
+        -e 'export PATH="$HOME/.luarocks/bin:$PATH"' \
+        "$f" > "$tmp" || true
+    if cmp -s "$f" "$tmp"; then
+        rm -f "$tmp"
+        echo "Строки caustic в ~/.bashrc не найдены."
+    else
+        mv "$tmp" "$f"
+        echo "Строки caustic удалены из ~/.bashrc."
+    fi
+}
+
+# /usr/local/bin: основа — манифест (что ставили МЫ). Для установок до
+# появления манифеста — эвристика для symlink (наш lua5.4 всегда symlink
+# на системный lua, наш fd — на fdfind). premake5 без записи в манифесте
+# не трогаем: скрипт ставит его только при отсутствии, и чужой
+# отличить уже нельзя.
+uninstall_local_bin() {
+    echo
+    echo "=== /usr/local/bin: наши symlink и premake5 ==="
+
+    if [ -L /usr/local/bin/lua5.4 ]; then
+        if manifest_has "created-symlink:/usr/local/bin/lua5.4" \
+            || [ "$(readlink /usr/local/bin/lua5.4)" \
+                 = "$(command -v lua 2>/dev/null || true)" ]
+        then
+            $SUDO rm -f /usr/local/bin/lua5.4
+            echo "  удалён symlink: /usr/local/bin/lua5.4"
+        else
+            echo "  lua5.4: symlink есть, но цель не наша — не трогаем."
+        fi
+    else
+        echo "  /usr/local/bin/lua5.4 не найден (или не symlink) — пропуск."
+    fi
+
+    if [ -L /usr/local/bin/fd ]; then
+        if manifest_has "created-symlink:/usr/local/bin/fd" \
+            || [ "$(readlink /usr/local/bin/fd)" \
+                 = "$(command -v fdfind 2>/dev/null || true)" ]
+        then
+            $SUDO rm -f /usr/local/bin/fd
+            echo "  удалён symlink: /usr/local/bin/fd"
+        else
+            echo "  fd: symlink есть, но цель не наша — не трогаем."
+        fi
+    else
+        echo "  /usr/local/bin/fd не найден (или не symlink) — пропуск."
+    fi
+
+    if manifest_has "installed-premake5:/usr/local/bin/premake5"; then
+        if [ -e /usr/local/bin/premake5 ] \
+            || [ -L /usr/local/bin/premake5 ]; then
+            $SUDO rm -f /usr/local/bin/premake5
+            echo "  удалён: /usr/local/bin/premake5"
+        else
+            echo "  premake5: есть в манифесте, файла уже нет."
+        fi
+    else
+        echo "  premake5: нет записи в манифесте — не трогаем."
+        echo "    (если ставили вы и хотите удалить:"
+        echo "     sudo rm /usr/local/bin/premake5)"
+    fi
+}
+
+# Системные пакеты — ТОЛЬКО по явному --remove-packages: скрипт не
+# знает, что стояло в системе ДО него (git/curl могли быть и раньше),
+# а dnf/apt при remove потянут за собой зависевшие пакеты.
+# python3, curl, ca-certificates НЕ удаляем ни на одной ветке: это часть
+# базовой системы (dnf/apt написаны на python3, тянут curl/crypto),
+# dnf на такое отвечает «removing protected packages: dnf, systemd».
+uninstall_packages() {
+    echo
+    echo "=== Удаление системных пакетов (Tier 1–3) ==="
+    echo "ВНИМАНИЕ: сносятся и пакеты, стоявшие до caustic (git, gcc, ..."
+    echo "вместе с зависевшими от них. Идёт от вас явно (--remove-packages)."
+    echo "python3/curl/ca-certificates не трогаем (системные)."
+    case "$DISTRO" in
+        ubuntu)
+            $SUDO apt remove -y \
+                build-essential gcc g++ binutils make git cmake \
+                pkg-config lua5.4 liblua5.4-dev luarocks xxd \
+                autoconf automake libtool libtool-bin \
+                libcurl4-openssl-dev libuv1-dev libzip-dev zlib1g-dev \
+                libx11-dev libxcursor-dev libxinerama-dev libxi-dev \
+                libxrandr-dev libxext-dev libxxf86vm-dev libgl-dev \
+                libasound2-dev luajit \
+                fd-find ripgrep universal-ctags cppcheck ninja-build \
+                rsync gdb \
+                ;
+            ;;
+        redos)
+            # dnf remove падает на отсутствующем аргументе — берём
+            # только установленные (rpm -q); --skip-broken пропускает
+            # то, что защищено зависимостями базовой системы
+            local _pkgs=() p
+            for p in \
+                gcc gcc-c++ binutils make git cmake pkgconf-pkg-config \
+                lua lua-devel luarocks xxd \
+                autoconf automake libtool libasan \
+                libcurl-devel libuv-devel libzip-devel zlib-devel \
+                libX11-devel libXcursor-devel libXinerama-devel \
+                libXi-devel libXrandr-devel libXext-devel \
+                libXxf86vm-devel mesa-libGL-devel alsa-lib-devel luajit \
+                readline-devel \
+                fd-find ripgrep ctags cppcheck ninja-build rsync gdb
+            do
+                rpm -q "$p" >/dev/null 2>&1 && _pkgs+=("$p")
+            done
+            if [ "${#_pkgs[@]}" -gt 0 ]; then
+                $SUDO dnf remove -y --skip-broken "${_pkgs[@]}"
+            else
+                echo "Ни один пакет из списка не установлен."
+            fi
+            ;;
+    esac
+    # dnf/apt remove не трогает вытянутые зависимости (152+ пакетов при
+    # тесте на РЕД ОС) — подчистка остаётся решением пользователя
+    case "$DISTRO" in
+        ubuntu) echo "Хвост вытянутых зависимостей: sudo apt autoremove" ;;
+        redos)  echo "Хвост вытянутых зависимостей: sudo dnf autoremove" ;;
+    esac
+}
+
+do_uninstall() {
+    echo "=== uninstall (distro=$DISTRO) ==="
+    uninstall_rocks
+    uninstall_bashrc
+    uninstall_local_bin
+    if [ "$REMOVE_PACKAGES" = 1 ]; then
+        if [ "$ASSUME_YES" = 1 ]; then
+            uninstall_packages
+        else
+            echo
+            echo "Удалить системные пакеты Tier 1–3? [y/N]"
+            read -r _rm_pkgs
+            case "${_rm_pkgs,,}" in
+                y|yes) uninstall_packages ;;
+                *)     echo "Пакеты не тронуты." ;;
+            esac
+        fi
+    else
+        echo
+        echo "=== Пакеты не тронуты (--remove-packages не задан) ==="
+        echo "Ручное удаление — ВНИМАНИЕ: снесёт и стоявшее до caustic:"
+        case "$DISTRO" in
+            ubuntu)
+                echo "  sudo apt remove -y $(echo \
+                    build-essential gcc g++ binutils make git cmake \
+                    pkg-config lua5.4 liblua5.4-dev luarocks xxd \
+                    autoconf automake libtool libtool-bin \
+                    libcurl4-openssl-dev libuv1-dev \
+                    libzip-dev zlib1g-dev libx11-dev libxcursor-dev \
+                    libxinerama-dev libxi-dev libxrandr-dev libxext-dev \
+                    libxxf86vm-dev libgl-dev libasound2-dev luajit \
+                    fd-find ripgrep universal-ctags cppcheck ninja-build \
+                    rsync gdb)"
+                ;;
+            redos)
+                echo "  sudo dnf remove -y $(echo \
+                    gcc gcc-c++ binutils make git cmake pkgconf-pkg-config \
+                    lua lua-devel luarocks xxd \
+                    autoconf automake libtool libasan \
+                    libcurl-devel libuv-devel libzip-devel zlib-devel \
+                    libX11-devel libXcursor-devel libXinerama-devel \
+                    libXi-devel libXrandr-devel libXext-devel \
+                    libXxf86vm-devel mesa-libGL-devel alsa-lib-devel \
+                    luajit readline-devel fd-find ripgrep ctags cppcheck \
+                    ninja-build rsync gdb)"
+                ;;
+        esac
+    fi
+    # Манифест отработал
+    if [ -f "$MANIFEST_FILE" ]; then
+        rm -f "$MANIFEST_FILE"
+        echo "Манифест удалён: $MANIFEST_FILE"
+    fi
+    echo
+    echo "Uninstall завершён."
+}
+
+if [ "$UNINSTALL" = 1 ]; then
+    do_uninstall
+    exit 0
+fi
 
 # }}}
 
