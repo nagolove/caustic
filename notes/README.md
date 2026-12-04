@@ -14,5 +14,6 @@
 | caustic-android.md.old | Старая копия caustic-android.md | устарела, см. корень |
 | koh_build_fix_cimgui.md | Рабочая заметка: фикс сборки cimgui | архив |
 | shallo-clone-with-test.md | Рабочая заметка: shallow-клон и тесты | архив |
+| redos8-build.md | Сборка caustic на РЕД ОС 8: маппинг пакетов, premake5, снапшоты, рецепт CI | проверено 2026-12, РЕД ОС 8.0.3 |
 | CLAUDE.md | Прежняя документация репозитория | архив, заменена AGENTS.md |
 | caustic.lua | До-Teal монолитная сборочная система | архив, заменена tl_src/tl_dst |
