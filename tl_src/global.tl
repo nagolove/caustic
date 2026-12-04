@@ -1,5 +1,7 @@
 -- vim: fdm=marker
 
+local host = require "host"
+
 -- XXX: Что даст выделение модулей в класс?
 -- XXX: Dependency переименовать в Module
 global record Modules
@@ -196,7 +198,8 @@ global android_cmake_opts = "-DCMAKE_TOOLCHAIN_FILE=" .. android_ndk
 global cmake = {
     ["linux"] = "cmake ",
     ["wasm"] = "emcmake cmake ",
-    ['win'] = 'cmake -DCMAKE_TOOLCHAIN_FILE='
+    ['win'] = host.is_windows and 'cmake ' or
+        'cmake -DCMAKE_TOOLCHAIN_FILE='
         .. (os.getenv("CAUSTIC_PATH") or "")
         .. '/toolchain-mingw64.cmake ',
     ['android'] = 'cmake ' .. android_cmake_opts,
@@ -205,7 +208,8 @@ global cmake = {
 global make = {
     ["linux"] = "make ",
     ["wasm"] = "emmake make ",
-    ['win'] = 'make CC=x86_64-w64-mingw32-gcc '
+    ['win'] = host.is_windows and 'make ' or
+        'make CC=x86_64-w64-mingw32-gcc '
         .. 'CXX=x86_64-w64-mingw32-g++ '
         .. 'AR=x86_64-w64-mingw32-ar '
         .. 'CFLAGS+="-I/usr/x86_64-w64-mingw32/include '
@@ -220,21 +224,21 @@ global make = {
 global compiler_c = {
     ['linux'] = 'gcc',
     ['wasm'] = 'emcc',
-    ['win'] = 'x86_64-w64-mingw32-gcc',
+    ['win'] = host.is_windows and 'gcc' or 'x86_64-w64-mingw32-gcc',
     ['android'] = android_cc,
 }
 
 global compiler_cpp = {
     ['linux'] = 'g++',
     ['wasm'] = 'em++',
-    ['win'] = 'x86_64-w64-mingw32-g++',
+    ['win'] = host.is_windows and 'g++' or 'x86_64-w64-mingw32-g++',
     ['android'] = android_cc .. '++',
 }
 
 global ar = {
     ['linux'] = 'ar',
     ['wasm'] = 'emar',
-    ['win'] = 'x86_64-w64-mingw32-ar',
+    ['win'] = host.is_windows and 'ar' or 'x86_64-w64-mingw32-ar',
     ['android'] = android_bin .. '/llvm-ar',
 }
 

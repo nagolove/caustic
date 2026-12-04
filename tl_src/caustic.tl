@@ -2,8 +2,9 @@
 -- vim: fdm=marker
 
 local getenv = os.getenv
-local home = getenv("HOME")
-assert(home)
+local host = require "host"
+local home = host.home
+assert(home ~= "")
 
 local glob = require "global"
 local ut         = require "utils"
@@ -275,7 +276,7 @@ local function search_and_load_cfgs_up(fname: string): {Cfg}, integer
         else
             break
         end
-        if push_num > push_num_max or lfs.currentdir() == "/" then
+        if push_num > push_num_max or host.is_root(lfs.currentdir()) then
             push_num = 0
             break
         end
@@ -3649,7 +3650,8 @@ local function sub_build(_args: Args, path_rel: string, target: Target)
 end
 
 local function require_win_toolchain(target: Target)
-    if target == "win" and not lfs.attributes(e.cmake_toolchain_win) then
+    if target == "win" and not host.is_windows and
+        not lfs.attributes(e.cmake_toolchain_win) then
         die("для -t win нужен " .. e.cmake_toolchain_win)
     end
 end
@@ -3691,7 +3693,7 @@ end
 local function doctor_command(
     st: DoctorState, name: string, required: boolean
 ): boolean
-    local ok = cmd_try("command -v " .. name .. " >/dev/null 2>&1")
+    local ok = host.command_exists(name)
     doctor_report(st, ok, required, name)
     return ok
 end
@@ -3767,12 +3769,24 @@ function actions.doctor(_args: Args)
 
     printc("%{blue}== Общие инструменты ==%{reset}")
     doctor_path(st, "CAUSTIC_PATH", e.path_caustic, true, true)
-    doctor_commands(st, {
-        "lua5.4", "luarocks", "cyan", "git", "make", "cmake",
-        "pkg-config", "gcc", "g++", "ar", "python3", "python",
-        "autoreconf", "automake", "libtoolize", "fd", "luajit",
-        "premake5",
-    })
+    if host.is_windows then
+        doctor_commands(st, {
+            host.lua_command, "luarocks", "cyan", "git", "make", "cmake",
+            "pkg-config", "gcc", "g++", "ar", "python3", "python",
+            "autoreconf", "automake", "libtoolize",
+        })
+        -- Эти утилиты нужны отдельным зависимостям и командам, но не CLI.
+        doctor_command(st, "fd", false)
+        doctor_command(st, "luajit", false)
+        doctor_command(st, "premake5", false)
+    else
+        doctor_commands(st, {
+            "lua5.4", "luarocks", "cyan", "git", "make", "cmake",
+            "pkg-config", "gcc", "g++", "ar", "python3", "python",
+            "autoreconf", "automake", "libtoolize", "fd", "luajit",
+            "premake5",
+        })
+    end
     -- curl/unzip нужны только zip-зависимостям и smoke-тестам tg, а не
     -- текущему циклу init/build/make: отсутствие — предупреждение
     doctor_command(st, "curl", false)
@@ -3781,14 +3795,18 @@ function actions.doctor(_args: Args)
 
     printc(format("%%{blue}== Таргет: %s ==%%{reset}", target))
     if target == "win" then
-        doctor_commands(st, {
-            "x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++",
-            "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-windres",
-        })
-        doctor_path(
-            st, "MinGW CMake toolchain", e.cmake_toolchain_win, false, true
-        )
-        doctor_command(st, "wine", false)
+        if host.is_windows then
+            doctor_commands(st, { "gcc", "g++", "ar", "windres" })
+        else
+            doctor_commands(st, {
+                "x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++",
+                "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-windres",
+            })
+            doctor_path(
+                st, "MinGW CMake toolchain", e.cmake_toolchain_win, false, true
+            )
+            doctor_command(st, "wine", false)
+        end
     elseif target == "wasm" then
         doctor_commands(st, {
             "emcc", "em++", "emar", "emranlib", "emcmake", "emmake",

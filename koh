@@ -12,9 +12,23 @@ if [ -z "${CAUSTIC_PATH:-}" ] || [ ! -d "$CAUSTIC_PATH" ]; then
   exit 1
 fi
 
-if ! command -v lua5.4 >/dev/null 2>&1; then
-  echo "Ошибка: lua5.4 не найден в PATH." >&2
-  exit 1
+# В MINGW64 пакет Lua предоставляет `lua`, а не `lua5.4`.
+LUA_BIN="lua5.4"
+if ! command -v "$LUA_BIN" >/dev/null 2>&1; then
+  if [ "${MSYSTEM:-}" = "MINGW64" ] && command -v lua >/dev/null 2>&1 \
+      && lua -e 'assert(_VERSION == "Lua 5.4")' >/dev/null 2>&1; then
+    LUA_BIN="lua"
+  else
+    echo "Ошибка: lua5.4 не найден в PATH." >&2
+    exit 1
+  fi
+fi
+
+# Если Windows HOME указывает в корень диска, не складывать .luarocks в C:/.
+if [ "${MSYSTEM:-}" = "MINGW64" ] && [[ "${HOME:-}" =~ ^/[a-zA-Z]/?$ ]] \
+    && [ -n "${USERPROFILE:-}" ]; then
+  HOME=$(cygpath -u "$USERPROFILE")
+  export HOME
 fi
 
 if ! command -v luarocks >/dev/null 2>&1; then
@@ -33,8 +47,15 @@ LUA_PATH_STR=$(luarocks --local --lua-version=$LUA_VER path --lr-path)
 LUA_CPATH_STR=$(luarocks --local --lua-version=$LUA_VER path --lr-cpath)
 LUAROCKS_BIN=$(luarocks --local --lua-version=$LUA_VER path --lr-bin)
 
+# Нативный MINGW64 Lua понимает Windows-пути, тогда как bash — Unix-пути.
+CAUSTIC_NATIVE_PATH="$CAUSTIC_PATH"
+if [ "${MSYSTEM:-}" = "MINGW64" ]; then
+  CAUSTIC_NATIVE_PATH=$(cygpath -m "$CAUSTIC_PATH")
+  LUAROCKS_BIN=$(cygpath -u -p "$LUAROCKS_BIN")
+fi
+
 # Добавляем tl_dst/?.lua в путь
-CAUSTIC_MODULE_PATH="$CAUSTIC_PATH/tl_dst/?.lua"
+CAUSTIC_MODULE_PATH="$CAUSTIC_NATIVE_PATH/tl_dst/?.lua"
 
 #echo $CAUSTIC_MODULE_PATH
 
@@ -57,4 +78,6 @@ export LUA_PATH="$LUA_PATH_STR;$CAUSTIC_MODULE_PATH;;"
 export LUA_CPATH="$LUA_CPATH_STR;;"
 
 # Запуск Caustic
-ASAN_OPTIONS=verify_asan_link_order=0 lua5.4 "$CAUSTIC_PATH/tl_dst/caustic.lua" "$@"
+CAUSTIC_PATH="$CAUSTIC_NATIVE_PATH" \
+  ASAN_OPTIONS=verify_asan_link_order=0 \
+  "$LUA_BIN" "$CAUSTIC_NATIVE_PATH/tl_dst/caustic.lua" "$@"
