@@ -59,7 +59,7 @@ gui); `koh_b2.h` — физика box2c (box3d подключён без обё�
 | `build -t <T> [-n <модуль>]` | сборка сторонних (обёртки из modules.tl) |
 | `deps [-f]` | список зависимостей (`-f` — подробно) |
 | `unit -n <имя>` | скаффолд теста `caustic-test-<имя>` рядом с caustic + сборка + запуск + регистрация в selftest.lua |
-| `selftest [--timeout N] [-f]` | прогон всех тестов из selftest.lua (`-f` — ещё и tests/*.sh); фильтра по одному тесту НЕТ |
+| `selftest [--timeout N] [-f] [-n <имя>]` | прогон тестов из selftest.lua (`-f` — ещё и tests/*.sh); `-n` — только один тест, `--list` — список зарегистрированных |
 | `clean` | удалить объекты и бинарники |
 | `compile_commands` / `compile_flags` | для clangd |
 | `ctags` | теги + эмбеддинги |
