@@ -821,6 +821,50 @@ local function mkdir_p(path: string): boolean
     return true
 end
 
+-- Предупредить, если Teal-исходник новее соответствующего Lua или результат
+-- ещё не сгенерирован. Проверка нефатальная и не запускает cyan сама.
+local function warn_stale_tl(caustic_root: string): boolean
+    local src_dir = caustic_root .. "/tl_src"
+    local dst_dir = caustic_root .. "/tl_dst"
+    if not lfs.attributes(src_dir) or not lfs.attributes(dst_dir) then
+        return false
+    end
+
+    local stale: {string} = {}
+    local ok = pcall(function()
+        for fname in lfs.dir(src_dir) do
+            if fname:match("%.tl$") and not fname:match("%.d%.tl$") then
+                local src = src_dir .. "/" .. fname
+                local dst = dst_dir .. "/" .. fname:gsub("%.tl$", ".lua")
+                local src_mtime = lfs.attributes(src, "modification") as number
+                local dst_mtime = lfs.attributes(dst, "modification") as number
+                if src_mtime and (not dst_mtime or src_mtime > dst_mtime) then
+                    insert(stale, fname)
+                end
+            end
+        end
+    end)
+    if not ok or #stale == 0 then
+        return false
+    end
+
+    table.sort(stale)
+    local shown: {string} = {}
+    for i = 1, math.min(#stale, 3) do
+        insert(shown, stale[i])
+    end
+    local msg = table.concat(shown, ", ")
+    if #stale > #shown then
+        msg = msg .. format(" и ещё %d", #stale - #shown)
+    end
+    printc("%{yellow}koh: tl_src новее tl_dst: " .. msg .. "%{reset}")
+    printc(format(
+        "%%{yellow}koh: выполни: cd '%s' && cyan build%%{reset}",
+        caustic_root
+    ))
+    return true
+end
+
 -- Каталог для бэкапов: env KOH_BAK_DIR, если не задан — ~/.cache/koh-bak.
 -- Каталог (со всеми уровнями) создаётся при первом обращении, чтобы
 -- бэкапы не появлялись в дереве проекта и не мусорили в git status
@@ -1030,6 +1074,7 @@ return {
     bak_dir                     = bak_dir,
     bak_path                    = bak_path,
     bak_dir_path                = bak_dir_path,
+    warn_stale_tl               = warn_stale_tl,
     task_get_source             = task_get_source,
     task_get_D                  = task_get_D,
     task_get_includes           = task_get_includes,

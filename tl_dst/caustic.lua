@@ -90,7 +90,6 @@ local cache
 
 
 
-ut.assert_file(e.cmake_toolchain_win)
 local libcaustic_name = {
    ["linux"] = "caustic_linux",
    ["wasm"] = "caustic_wasm",
@@ -783,6 +782,7 @@ end
 
 
 
+
 local build_flags = {
    { "--no-codegen", "пропустить шаг codegen из bld.lua" },
    { "-c --clean", "полная пересборка со сбросом кэша" },
@@ -873,7 +873,7 @@ local parser_setup = {
    },
 
    update = {
-      summary = "сделать резервную копию и заново инициализировать зависимость",
+      summary = "обновить зависимость с резервной копией",
       options = { opt_dep },
    },
 
@@ -899,6 +899,11 @@ local parser_setup = {
       },
    },
 
+   doctor = {
+      summary = "проверить окружение для init/build/make",
+      options = { opt_target },
+   },
+
    init = {
       summary = "скачать модули из сети",
       options = { opt_dep, opt_target_req },
@@ -921,7 +926,7 @@ local parser_setup = {
    },
 
    ast = {
-      summary = "вывести AST проекта в stdout",
+      summary = "компилировать проект с GCC -fdump-tree-ssa",
       options = { opt_target },
    },
 
@@ -936,7 +941,9 @@ local parser_setup = {
    make = {
       summary = "собрать libcaustic или текущий проект",
       options = { opt_target },
-      flags = build_flags_with({}),
+      flags = build_flags_with({
+         { "--dry-run", "показать файлы для пересборки без изменений" },
+      }),
    },
 
    publish = {
@@ -1029,7 +1036,7 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
    },
 
    test = {
-      summary = "собрать нативный тестовый бинарник и запустить",
+      summary = "нативный тест (команда недоделана)",
    },
    selftest = {
       summary = "собрать и запустить тесты из selftest.lua",
@@ -1043,7 +1050,7 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
       },
    },
    selftest_status = {
-      summary = "git status для проектов из selftest.lua",
+      summary = "lazygit для проектов из selftest.lua",
    },
    projects_status = {
       summary = "lazygit для каждого проекта из projects.lua",
@@ -1059,10 +1066,10 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
       summary = "git push для проектов из selftest.lua",
    },
    selftest_lg = {
-      summary = "lazygit для проектов из selftest.lua с изменениями",
+      summary = "lazygit и push origin master для изменённых тестов",
    },
    snapshot = {
-      summary = "снимок ревизий и веток дерева модулей",
+      summary = "записать snapshot.lua с конфигурацией модулей",
    },
    profile = {
       summary = "профилирование через AMDuProf, вывод отчёта через tabular",
@@ -1082,6 +1089,7 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
 
 
 local actions = {}
+
 
 
 
@@ -3640,14 +3648,167 @@ local function sub_build(_args, path_rel, target)
    time_print("sub_build", _t0)
 end
 
+local function require_win_toolchain(target)
+   if target == "win" and not lfs.attributes(e.cmake_toolchain_win) then
+      die("для -t win нужен " .. e.cmake_toolchain_win)
+   end
+end
+
 function actions.build(_args)
    local _t0 = time_ms()
    local target = _args.target
    if not target then
       target = 'linux'
    end
+   require_win_toolchain(target)
    sub_build(_args, e.path_rel_third_party_t[target], target)
    time_print("actions.build", _t0)
+end
+
+
+
+
+
+
+local function doctor_report(
+   st, ok, required,
+   label, detail)
+
+   local mark
+   if ok then
+      mark = "%{green}OK%{reset}  "
+   elseif required then
+      mark = "%{red}FAIL%{reset}"
+      st.failures = st.failures + 1
+   else
+      mark = "%{yellow}WARN%{reset}"
+      st.warnings = st.warnings + 1
+   end
+   local suffix = detail and detail ~= "" and " — " .. detail or ""
+   printc(format("%s %-36s%s", mark, label, suffix))
+end
+
+local function doctor_command(
+   st, name, required)
+
+   local ok = cmd_try("command -v " .. name .. " >/dev/null 2>&1")
+   doctor_report(st, ok, required, name)
+   return ok
+end
+
+local function doctor_path(
+   st, label, path,
+   want_dir, required)
+
+   local attr = path and path ~= "" and lfs.attributes(path) or nil
+   local ok = attr ~= nil
+   if ok and want_dir then
+      ok = attr.mode == "directory"
+   elseif ok then
+      ok = attr.mode == "file"
+   end
+   doctor_report(st, ok, required, label, path)
+   return ok
+end
+
+local function doctor_commands(st, names)
+   for _, name in ipairs(names) do
+      doctor_command(st, name, true)
+   end
+end
+
+local function doctor_android(st)
+   doctor_path(st, "Android NDK", android_ndk, true, true)
+   doctor_path(st, "Android clang", compiler_c.android, false, true)
+   doctor_path(st, "Android clang++", compiler_cpp.android, false, true)
+   doctor_path(st, "Android llvm-ar", ar.android, false, true)
+   doctor_path(st, "Android llvm-ranlib", android_bin .. "/llvm-ranlib",
+   false, true)
+
+   doctor_path(st, "Android llvm-strip", android_bin .. "/llvm-strip",
+   false, true)
+
+   doctor_path(
+   st, "Android CMake toolchain",
+   android_ndk .. "/build/cmake/android.toolchain.cmake", false, true)
+
+
+   local sdk = android_sdk_path()
+   doctor_path(st, "Android SDK", sdk, true, true)
+   local bt_ver = latest_subdir(sdk .. "/build-tools")
+   doctor_report(st, bt_ver ~= nil, true, "Android build-tools", bt_ver)
+   if bt_ver then
+      local bt = sdk .. "/build-tools/" .. bt_ver
+      doctor_path(st, "Android aapt2", bt .. "/aapt2", false, true)
+      doctor_path(st, "Android zipalign", bt .. "/zipalign", false, true)
+      doctor_path(st, "Android apksigner", bt .. "/apksigner", false, true)
+   end
+
+   local platform = latest_subdir(sdk .. "/platforms")
+   doctor_report(st, platform ~= nil, true, "Android platform", platform)
+   if platform then
+      doctor_path(
+      st, "Android android.jar",
+      sdk .. "/platforms/" .. platform .. "/android.jar", false, true)
+
+   end
+   doctor_path(
+   st, "Android manifest template",
+   e.path_caustic .. "/android/AndroidManifest.xml.in", false, true)
+
+   doctor_command(st, "keytool", true)
+   doctor_command(st, "zip", true)
+   doctor_command(st, "adb", false)
+end
+
+function actions.doctor(_args)
+   local target = _args.target or "linux"
+   local st = { failures = 0, warnings = 0 }
+
+   printc("%{blue}== Общие инструменты ==%{reset}")
+   doctor_path(st, "CAUSTIC_PATH", e.path_caustic, true, true)
+   doctor_commands(st, {
+      "lua5.4", "luarocks", "cyan", "git", "make", "cmake",
+      "pkg-config", "gcc", "g++", "ar", "python3", "python",
+      "autoreconf", "automake", "libtoolize", "fd", "luajit",
+      "premake5",
+   })
+
+
+   doctor_command(st, "curl", false)
+   doctor_command(st, "unzip", false)
+   doctor_command(st, "mold", false)
+
+   printc(format("%%{blue}== Таргет: %s ==%%{reset}", target))
+   if target == "win" then
+      doctor_commands(st, {
+         "x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++",
+         "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-windres",
+      })
+      doctor_path(
+      st, "MinGW CMake toolchain", e.cmake_toolchain_win, false, true)
+
+      doctor_command(st, "wine", false)
+   elseif target == "wasm" then
+      doctor_commands(st, {
+         "emcc", "em++", "emar", "emranlib", "emcmake", "emmake",
+      })
+      doctor_path(st, "EMSDK", os.getenv("EMSDK") or "", true, true)
+   elseif target == "android" then
+      doctor_android(st)
+   end
+
+   if st.failures > 0 then
+      printc(format(
+      "%%{red}doctor: ошибок %d, предупреждений %d%%{reset}",
+      st.failures, st.warnings))
+
+      os.exit(1)
+   end
+   printc(format(
+   "%%{green}doctor: окружение для %s готово, предупреждений %d%%{reset}",
+   target, st.warnings))
+
 end
 
 function actions.deps(_args)
@@ -3759,7 +3920,7 @@ local function run_parallel_uv(queue)
 end
 
 local function remove_cache_file(_args)
-   if _args.clean then
+   if _args.clean and not _args.dry_run then
       ut.push_current_dir()
       chdir('src')
       if os.remove(cache_name) and verbose then
@@ -3860,6 +4021,14 @@ local function make_L(ctx)
    return libsdirs
 end
 
+
+
+local function cfg_kind_valid(cfg)
+   return cfg.kind == "app" or
+   cfg.kind == "shared" or
+   cfg.kind == "static"
+end
+
 local function project_link(ctx, cfg, _args, ninja)
    local _t0 = time_ms()
 
@@ -3891,15 +4060,17 @@ local function project_link(ctx, cfg, _args, ninja)
 
    local is_shared = ""
 
+   if not cfg_kind_valid(cfg) then
+      printc("%{red} please add 'kind' field in bld.lua")
+      os.exit(1)
+   end
+
    if cfg.kind == "shared" then
       is_shared = " -shared "
       flags = flags .. " -fPIC "
    elseif cfg.kind == 'app' then
    elseif cfg.kind == 'static' then
 
-   else
-      printc("%{red} please add 'kind' field in bld.lua")
-      os.exit(1)
    end
 
 
@@ -4086,6 +4257,23 @@ local function codegen_fresh(cg)
       end
    end
    return true
+end
+
+
+
+
+local function codegen_dry_label(cg)
+   local names = cg.outputs or {}
+   if #names > 0 then
+      return concat(names, ", ")
+   end
+   if cg.file_out then
+      return cg.file_out
+   end
+   if cg.external then
+      return "<external>"
+   end
+   return "<codegen>"
 end
 
 local function codegen(cg)
@@ -4298,6 +4486,7 @@ local function koh_recompile(_args, cfg, _target)
          clean = _args.clean,
          no_asan = _args.no_asan,
          release = _args.release,
+         dry_run = _args.dry_run,
       }
 
 
@@ -4307,10 +4496,12 @@ local function koh_recompile(_args, cfg, _target)
 
 
       remove_cache_file(_args)
-      mkdir("obj_linux")
-      mkdir("obj_wasm")
-      mkdir("obj_win")
-      mkdir("obj_android")
+      if not _args.dry_run then
+         mkdir("obj_linux")
+         mkdir("obj_wasm")
+         mkdir("obj_win")
+         mkdir("obj_android")
+      end
 
       if verbose then
          printc("%{blue}sub_make:%{reset}", lfs.currentdir())
@@ -4343,6 +4534,12 @@ function sub_make(
 
    mods = M.modules_instance(e, target)
 
+
+
+   if _args.dry_run and cfg.artifact and not cfg_kind_valid(cfg) then
+      die("make: задайте kind (app/shared/static) в bld.lua")
+   end
+
    if verbose then
       print(format(
       "sub_make: _args %s, cfg %s, push_num %d",
@@ -4372,10 +4569,26 @@ function sub_make(
       end
    end
 
+   if _args.dry_run then
+      printc("%{blue}dry-run: " .. lfs.currentdir() .. "%{reset}")
+   end
+
    if not _args.no_codegen and cfg.codegen then
       local _t_cg = time_ms()
+      local codegen_pending = false
       for _, v in ipairs(cfg.codegen) do
-         codegen(v)
+         if _args.dry_run then
+            if not codegen_fresh(v) then
+               codegen_pending = true
+               print("codegen: would run " .. codegen_dry_label(v))
+            end
+         else
+            codegen(v)
+         end
+      end
+      if codegen_pending then
+         printc("%{yellow}dry-run: codegen не выполнялся, " ..
+         "список ниже основан на текущих файлах%{reset}")
       end
       time_print("sub_make: codegen цикл", _t_cg)
    end
@@ -4645,6 +4858,8 @@ function sub_make(
 
 
    local to_record = {}
+   local dry_total = 0
+   local dry_recompile = 0
 
    local function gather_tasks(ext)
       local matched = {}
@@ -4738,9 +4953,18 @@ function sub_make(
 
 
 
-         if _args.all_sources or
-            cache:should_recompile(file, task, _output) then
+         local needed = _args.all_sources or
+         cache:should_recompile(file, task, _output)
+         if _args.dry_run then
+            dry_total = dry_total + 1
+            if needed then
+               dry_recompile = dry_recompile + 1
+            end
+            print(format(
+            "%s: %s", needed and "recompile" or "up-to-date", file))
 
+         end
+         if needed then
             table.insert(tasks, task)
             table.insert(to_record, {
                fname = file, dfile = _dfile, task = task,
@@ -4754,9 +4978,16 @@ function sub_make(
 
 
    local function record_deps()
-      if _args.all_sources then return end
+      if _args.all_sources or _args.dry_run then return end
       for _, rec in ipairs(to_record) do
          cache:record(rec.fname, rec.task, rec.dfile)
+      end
+   end
+
+   local function drive_and_record(tasks)
+      if not _args.dry_run then
+         driver(tasks, driver_ctx)
+         record_deps()
       end
    end
 
@@ -4766,17 +4997,28 @@ function sub_make(
    tasks = gather_tasks("c")
    time_print("sub_make: gather_tasks(c)", _t_gc)
    local _t_dc = time_ms()
-   driver(tasks, driver_ctx)
-   record_deps()
+   drive_and_record(tasks)
    time_print("sub_make: driver(c)", _t_dc)
 
    local _t_gcpp = time_ms()
    tasks = gather_tasks("cpp")
    time_print("sub_make: gather_tasks(cpp)", _t_gcpp)
    local _t_dcpp = time_ms()
-   driver(tasks, driver_ctx)
-   record_deps()
+   drive_and_record(tasks)
    time_print("sub_make: driver(cpp)", _t_dcpp)
+
+   if _args.dry_run then
+      print(format(
+      "dry-run: %d из %d требуют пересборки", dry_recompile, dry_total))
+
+      cache = nil
+      if cfg.artifact and cfg.kind ~= "shared" then
+         koh_recompile(_args, cfg, target)
+      end
+      ut.pop_dir(push_num)
+      time_print("sub_make", _t0)
+      return
+   end
 
    cache:save()
    cache = nil
@@ -5386,6 +5628,9 @@ end
 
 function actions.make(_args)
    local _t0 = time_ms()
+   if _args.dry_run and _args.clean then
+      die("make: сочетание --dry-run и -c не поддерживается")
+   end
    if verbose then
       print('make:')
 
@@ -5393,13 +5638,16 @@ function actions.make(_args)
    end
    local cfgs, push_num = search_and_load_cfgs_up("bld.lua")
    local target = _args.target or "linux"
+   require_win_toolchain(target)
    local root = lfs.currentdir()
 
 
-   mkdir("obj_linux")
-   mkdir("obj_wasm")
-   mkdir("obj_win")
-   mkdir("obj_android")
+   if not _args.dry_run then
+      mkdir("obj_linux")
+      mkdir("obj_wasm")
+      mkdir("obj_win")
+      mkdir("obj_android")
+   end
    for i, cfg in ipairs(cfgs) do
       if cfg_not_empty(cfg) then
          local _t1 = time_ms()
@@ -5412,7 +5660,7 @@ function actions.make(_args)
    end
 
 
-   if target == 'android' then
+   if target == 'android' and not _args.dry_run then
       ut.push_current_dir()
       chdir(root)
       for _, cfg in ipairs(cfgs) do
@@ -5835,6 +6083,8 @@ local function main()
 
 
    local _args = parser:parse()
+
+   ut.warn_stale_tl(e.path_caustic)
 
    do
       if _args.verbose then

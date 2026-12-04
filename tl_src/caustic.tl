@@ -90,7 +90,6 @@ local cache: Cache
 -- TODO: Как-то предохранить каталог caustic с рабочей средой от затирания
 -- при ошибочно выставленной переменной окружения CAUSTIC_PATH
 
-ut.assert_file(e.cmake_toolchain_win)
 local libcaustic_name = {
     ["linux"] = "caustic_linux",
     ["wasm"] = "caustic_wasm",
@@ -758,6 +757,7 @@ local record Actions
     compile_commands: function(Args)
     ctags: function(Args)
     deps: function(Args)
+    doctor: function(Args)
     dist: function(Args)
     init: function(Args)
     make: function(Args)
@@ -873,7 +873,7 @@ local parser_setup: {string:ParserSetup} = {
     },
 
     update = {
-        summary = "сделать резервную копию и заново инициализировать зависимость",
+        summary = "обновить зависимость с резервной копией",
         options = { opt_dep },
     },
 
@@ -899,6 +899,11 @@ local parser_setup: {string:ParserSetup} = {
         },
     },
 
+    doctor = {
+        summary = "проверить окружение для init/build/make",
+        options = { opt_target },
+    },
+
     init = {
         summary = "скачать модули из сети",
         options = { opt_dep, opt_target_req }
@@ -921,7 +926,7 @@ local parser_setup: {string:ParserSetup} = {
     },
 
     ast = {
-        summary = "вывести AST проекта в stdout",
+        summary = "компилировать проект с GCC -fdump-tree-ssa",
         options = { opt_target },
     },
 
@@ -936,7 +941,9 @@ local parser_setup: {string:ParserSetup} = {
     make = {
         summary = "собрать libcaustic или текущий проект",
         options = { opt_target },
-        flags = build_flags_with({}),
+        flags = build_flags_with({
+            { "--dry-run", "показать файлы для пересборки без изменений" },
+        }),
     },
 
     publish = {
@@ -1029,7 +1036,7 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
     },
 
     test = {
-        summary = "собрать нативный тестовый бинарник и запустить",
+        summary = "нативный тест (команда недоделана)",
     },
     selftest = {
         summary = "собрать и запустить тесты из selftest.lua",
@@ -1043,7 +1050,7 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
         },
     },
     selftest_status = {
-        summary = "git status для проектов из selftest.lua",
+        summary = "lazygit для проектов из selftest.lua",
     },
     projects_status = {
         summary = "lazygit для каждого проекта из projects.lua",
@@ -1059,10 +1066,10 @@ Session: ~/.config/koh/koh_tg.session; без неё отправка сразу
         summary = "git push для проектов из selftest.lua",
     },
     selftest_lg = {
-        summary = "lazygit для проектов из selftest.lua с изменениями",
+        summary = "lazygit и push origin master для изменённых тестов",
     },
     snapshot = {
-        summary = "снимок ревизий и веток дерева модулей",
+        summary = "записать snapshot.lua с конфигурацией модулей",
     },
     profile = {
         summary = "профилирование через AMDuProf, вывод отчёта через tabular",
@@ -1096,6 +1103,7 @@ local record Args
     headless: boolean   -- сборка с безголовым рейлибом
     profiling: boolean  -- профилировка времени сборки
     verbose: boolean    -- подробный вывод
+    dry_run: boolean    -- make: показать пересборку без побочных эффектов
     full: boolean       -- deps, profile, selftest: подробно/всё
     list: boolean       -- selftest: показать зарегистрированные тесты
     g: boolean          -- projects_status: git status вместо lazygit
@@ -3640,14 +3648,167 @@ local function sub_build(_args: Args, path_rel: string, target: Target)
     time_print("sub_build", _t0)
 end
 
+local function require_win_toolchain(target: Target)
+    if target == "win" and not lfs.attributes(e.cmake_toolchain_win) then
+        die("для -t win нужен " .. e.cmake_toolchain_win)
+    end
+end
+
 function actions.build(_args: Args)
     local _t0 = time_ms()
     local target = _args.target
     if not target then
         target = 'linux'
     end
+    require_win_toolchain(target)
     sub_build(_args, e.path_rel_third_party_t[target], target)
     time_print("actions.build", _t0)
+end
+
+local record DoctorState
+    failures: integer
+    warnings: integer
+end
+
+local function doctor_report(
+    st: DoctorState, ok: boolean, required: boolean,
+    label: string, detail?: string
+)
+    local mark: string
+    if ok then
+        mark = "%{green}OK%{reset}  "
+    elseif required then
+        mark = "%{red}FAIL%{reset}"
+        st.failures = st.failures + 1
+    else
+        mark = "%{yellow}WARN%{reset}"
+        st.warnings = st.warnings + 1
+    end
+    local suffix = detail and detail ~= "" and " — " .. detail or ""
+    printc(format("%s %-36s%s", mark, label, suffix))
+end
+
+local function doctor_command(
+    st: DoctorState, name: string, required: boolean
+): boolean
+    local ok = cmd_try("command -v " .. name .. " >/dev/null 2>&1")
+    doctor_report(st, ok, required, name)
+    return ok
+end
+
+local function doctor_path(
+    st: DoctorState, label: string, path: string,
+    want_dir: boolean, required: boolean
+): boolean
+    local attr = path and path ~= "" and lfs.attributes(path) or nil
+    local ok = attr ~= nil
+    if ok and want_dir then
+        ok = attr.mode == "directory"
+    elseif ok then
+        ok = attr.mode == "file"
+    end
+    doctor_report(st, ok, required, label, path)
+    return ok
+end
+
+local function doctor_commands(st: DoctorState, names: {string})
+    for _, name in ipairs(names) do
+        doctor_command(st, name, true)
+    end
+end
+
+local function doctor_android(st: DoctorState)
+    doctor_path(st, "Android NDK", android_ndk, true, true)
+    doctor_path(st, "Android clang", compiler_c.android, false, true)
+    doctor_path(st, "Android clang++", compiler_cpp.android, false, true)
+    doctor_path(st, "Android llvm-ar", ar.android, false, true)
+    doctor_path(st, "Android llvm-ranlib", android_bin .. "/llvm-ranlib",
+        false, true
+    )
+    doctor_path(st, "Android llvm-strip", android_bin .. "/llvm-strip",
+        false, true
+    )
+    doctor_path(
+        st, "Android CMake toolchain",
+        android_ndk .. "/build/cmake/android.toolchain.cmake", false, true
+    )
+
+    local sdk = android_sdk_path()
+    doctor_path(st, "Android SDK", sdk, true, true)
+    local bt_ver = latest_subdir(sdk .. "/build-tools")
+    doctor_report(st, bt_ver ~= nil, true, "Android build-tools", bt_ver)
+    if bt_ver then
+        local bt = sdk .. "/build-tools/" .. bt_ver
+        doctor_path(st, "Android aapt2", bt .. "/aapt2", false, true)
+        doctor_path(st, "Android zipalign", bt .. "/zipalign", false, true)
+        doctor_path(st, "Android apksigner", bt .. "/apksigner", false, true)
+    end
+
+    local platform = latest_subdir(sdk .. "/platforms")
+    doctor_report(st, platform ~= nil, true, "Android platform", platform)
+    if platform then
+        doctor_path(
+            st, "Android android.jar",
+            sdk .. "/platforms/" .. platform .. "/android.jar", false, true
+        )
+    end
+    doctor_path(
+        st, "Android manifest template",
+        e.path_caustic .. "/android/AndroidManifest.xml.in", false, true
+    )
+    doctor_command(st, "keytool", true)
+    doctor_command(st, "zip", true)
+    doctor_command(st, "adb", false)
+end
+
+function actions.doctor(_args: Args)
+    local target = _args.target or "linux"
+    local st: DoctorState = { failures = 0, warnings = 0 }
+
+    printc("%{blue}== Общие инструменты ==%{reset}")
+    doctor_path(st, "CAUSTIC_PATH", e.path_caustic, true, true)
+    doctor_commands(st, {
+        "lua5.4", "luarocks", "cyan", "git", "make", "cmake",
+        "pkg-config", "gcc", "g++", "ar", "python3", "python",
+        "autoreconf", "automake", "libtoolize", "fd", "luajit",
+        "premake5",
+    })
+    -- curl/unzip нужны только zip-зависимостям и smoke-тестам tg, а не
+    -- текущему циклу init/build/make: отсутствие — предупреждение
+    doctor_command(st, "curl", false)
+    doctor_command(st, "unzip", false)
+    doctor_command(st, "mold", false)
+
+    printc(format("%%{blue}== Таргет: %s ==%%{reset}", target))
+    if target == "win" then
+        doctor_commands(st, {
+            "x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++",
+            "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-windres",
+        })
+        doctor_path(
+            st, "MinGW CMake toolchain", e.cmake_toolchain_win, false, true
+        )
+        doctor_command(st, "wine", false)
+    elseif target == "wasm" then
+        doctor_commands(st, {
+            "emcc", "em++", "emar", "emranlib", "emcmake", "emmake",
+        })
+        doctor_path(st, "EMSDK", os.getenv("EMSDK") or "", true, true)
+    elseif target == "android" then
+        doctor_android(st)
+    end
+
+    if st.failures > 0 then
+        printc(format(
+            "%%{red}doctor: ошибок %d, предупреждений %d%%{reset}",
+            st.failures, st.warnings
+        ))
+        os.exit(1)
+    end
+    printc(format(
+        "%%{green}doctor: окружение для %s готово, предупреждений %d%%{reset}",
+        target, st.warnings
+    ))
 end
 
 function actions.deps(_args: Args)
@@ -3759,7 +3920,7 @@ local function run_parallel_uv(queue: {Task})
 end
 
 local function remove_cache_file(_args: Args)
-    if _args.clean then
+    if _args.clean and not _args.dry_run then
         ut.push_current_dir()
         chdir('src')
         if os.remove(cache_name) and verbose then
@@ -3860,6 +4021,14 @@ local function make_L(ctx: LinkContext): {string}
     return libsdirs
 end
 
+-- Допустимое значение kind из bld.lua. Используется и обычной линковкой,
+-- и dry-run, который выходит до project_link().
+local function cfg_kind_valid(cfg: Cfg): boolean
+    return cfg.kind == "app"
+        or cfg.kind == "shared"
+        or cfg.kind == "static"
+end
+
 local function project_link(ctx: LinkContext, cfg: Cfg, _args: Args, ninja: FILE)
     local _t0 = time_ms()
 
@@ -3891,15 +4060,17 @@ local function project_link(ctx: LinkContext, cfg: Cfg, _args: Args, ninja: FILE
 
     local is_shared = ""
 
+    if not cfg_kind_valid(cfg) then
+        printc("%{red} please add 'kind' field in bld.lua")
+        os.exit(1)
+    end
+
     if cfg.kind == "shared" then
         is_shared = " -shared "
         flags = flags .. " -fPIC "
     elseif cfg.kind == 'app' then
     elseif cfg.kind == 'static' then
         -- TODO: Здесь может быть ar -rcs для libcaustic.a
-    else
-        printc("%{red} please add 'kind' field in bld.lua")
-        os.exit(1)
     end
 
     --print("project_link: cfg.kind", inspect(cfg.kind))
@@ -4086,6 +4257,23 @@ local function codegen_fresh(cg: Cfg.Codegen): boolean
         end
     end
     return true
+end
+
+-- Имя шага codegen для dry-run: outputs, иначе file_out или тип генератора.
+-- Старые конфигурации могут не задавать outputs — сообщение не должно быть
+-- пустым.
+local function codegen_dry_label(cg: Cfg.Codegen): string
+    local names = cg.outputs or {}
+    if #names > 0 then
+        return concat(names, ", ")
+    end
+    if cg.file_out then
+        return cg.file_out
+    end
+    if cg.external then
+        return "<external>"
+    end
+    return "<codegen>"
 end
 
 local function codegen(cg: Cfg.Codegen)
@@ -4297,7 +4485,8 @@ local function koh_recompile(_args: Args, cfg: Cfg, _target: Target)
             headless = _args.headless,
             clean = _args.clean,
             no_asan = _args.no_asan,
-            release = _args.release
+            release = _args.release,
+            dry_run = _args.dry_run,
         }
 
         -- XXX: Дефайны полностью замещаются, сделать обновление, а не 
@@ -4307,10 +4496,12 @@ local function koh_recompile(_args: Args, cfg: Cfg, _target: Target)
         --print(tabular(local_cfg))
 
         remove_cache_file(_args)
-        mkdir("obj_linux")
-        mkdir("obj_wasm")
-        mkdir("obj_win")
-        mkdir("obj_android")
+        if not _args.dry_run then
+            mkdir("obj_linux")
+            mkdir("obj_wasm")
+            mkdir("obj_win")
+            mkdir("obj_android")
+        end
 
         if verbose then
             printc("%{blue}sub_make:%{reset}", lfs.currentdir())
@@ -4343,6 +4534,12 @@ function sub_make(
     --dependencies_set_target(target)
     mods = M.modules_instance(e, target)
 
+    -- dry-run выходит до project_link(): проверяем kind заранее, чтобы
+    -- не сообщать готовность для конфигурации, которую make отвергнет
+    if _args.dry_run and cfg.artifact and not cfg_kind_valid(cfg) then
+        die("make: задайте kind (app/shared/static) в bld.lua")
+    end
+
     if verbose then
         print(format(
             "sub_make: _args %s, cfg %s, push_num %d",
@@ -4372,10 +4569,26 @@ function sub_make(
         end
     end
 
+    if _args.dry_run then
+        printc("%{blue}dry-run: " .. lfs.currentdir() .. "%{reset}")
+    end
+
     if not _args.no_codegen and cfg.codegen then
         local _t_cg = time_ms()
+        local codegen_pending = false
         for _, v in ipairs(cfg.codegen) do
-            codegen(v)
+            if _args.dry_run then
+                if not codegen_fresh(v) then
+                    codegen_pending = true
+                    print("codegen: would run " .. codegen_dry_label(v))
+                end
+            else
+                codegen(v)
+            end
+        end
+        if codegen_pending then
+            printc("%{yellow}dry-run: codegen не выполнялся, "
+                .. "список ниже основан на текущих файлах%{reset}")
         end
         time_print("sub_make: codegen цикл", _t_cg)
     end
@@ -4645,6 +4858,8 @@ function sub_make(
         task: Task
     end
     local to_record: {RecordEntry} = {}
+    local dry_total = 0
+    local dry_recompile = 0
 
     local function gather_tasks(ext: string): {Task}
         local matched = {}
@@ -4738,9 +4953,18 @@ function sub_make(
             -- all_sources форсит задачу для каждого файла — нужно cppcheck,
             -- которому требуется полный список исходников независимо от кэша
             -- (без этого второй запуск подряд даёт "no source files").
-            if _args.all_sources
+            local needed = _args.all_sources
                 or cache:should_recompile(file, task, _output)
-            then
+            if _args.dry_run then
+                dry_total = dry_total + 1
+                if needed then
+                    dry_recompile = dry_recompile + 1
+                end
+                print(format(
+                    "%s: %s", needed and "recompile" or "up-to-date", file
+                ))
+            end
+            if needed then
                 table.insert(tasks, task)
                 table.insert(to_record, {
                     fname = file, dfile = _dfile, task = task,
@@ -4754,9 +4978,16 @@ function sub_make(
     -- После компиляции: снять снимок зависимостей из .d и записать в кэш.
     -- Для cppcheck (all_sources) кэш не используется, драйвер не gcc — пропуск.
     local function record_deps()
-        if _args.all_sources then return end
+        if _args.all_sources or _args.dry_run then return end
         for _, rec in ipairs(to_record) do
             cache:record(rec.fname, rec.task, rec.dfile)
+        end
+    end
+
+    local function drive_and_record(tasks: {Task})
+        if not _args.dry_run then
+            driver(tasks, driver_ctx)
+            record_deps()
         end
     end
 
@@ -4766,17 +4997,28 @@ function sub_make(
     tasks = gather_tasks("c")
     time_print("sub_make: gather_tasks(c)", _t_gc)
     local _t_dc = time_ms()
-    driver(tasks, driver_ctx)
-    record_deps()
+    drive_and_record(tasks)
     time_print("sub_make: driver(c)", _t_dc)
 
     local _t_gcpp = time_ms()
     tasks = gather_tasks("cpp")
     time_print("sub_make: gather_tasks(cpp)", _t_gcpp)
     local _t_dcpp = time_ms()
-    driver(tasks, driver_ctx)
-    record_deps()
+    drive_and_record(tasks)
     time_print("sub_make: driver(cpp)", _t_dcpp)
+
+    if _args.dry_run then
+        print(format(
+            "dry-run: %d из %d требуют пересборки", dry_recompile, dry_total
+        ))
+        cache = nil
+        if cfg.artifact and cfg.kind ~= "shared" then
+            koh_recompile(_args, cfg, target)
+        end
+        ut.pop_dir(push_num)
+        time_print("sub_make", _t0)
+        return
+    end
 
     cache:save()
     cache = nil
@@ -5386,6 +5628,9 @@ end
 -- TODO: Собирать libcaustic всегда в отладочной и релизной версии
 function actions.make(_args: Args)
     local _t0 = time_ms()
+    if _args.dry_run and _args.clean then
+        die("make: сочетание --dry-run и -c не поддерживается")
+    end
     if verbose then
         print('make:')
         --print(tabular(_args))
@@ -5393,13 +5638,16 @@ function actions.make(_args: Args)
     end
     local cfgs, push_num: {Cfg}, integer = search_and_load_cfgs_up("bld.lua")
     local target = _args.target or "linux"
+    require_win_toolchain(target)
     local root = lfs.currentdir()
     -- Каталоги объектников не приходят из клона (gitignore), а sub_make их
     -- не создаёт — в отличие от koh_recompile. Создаём здесь.
-    mkdir("obj_linux")
-    mkdir("obj_wasm")
-    mkdir("obj_win")
-    mkdir("obj_android")
+    if not _args.dry_run then
+        mkdir("obj_linux")
+        mkdir("obj_wasm")
+        mkdir("obj_win")
+        mkdir("obj_android")
+    end
     for i, cfg in ipairs(cfgs) do
         if cfg_not_empty(cfg) then
             local _t1 = time_ms()
@@ -5412,7 +5660,7 @@ function actions.make(_args: Args)
     end
 
     -- android: lib<artifact>.so → <artifact>.apk
-    if target == 'android' then
+    if target == 'android' and not _args.dry_run then
         ut.push_current_dir()
         chdir(root)
         for _, cfg in ipairs(cfgs) do
@@ -5835,6 +6083,8 @@ local function main()
 
     -- parse(): при ошибке usage команды + текст ошибки в stderr, exit 1
     local _args = parser:parse()
+
+    ut.warn_stale_tl(e.path_caustic)
 
     do
         if _args.verbose then

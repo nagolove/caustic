@@ -5,9 +5,25 @@
 # Прерывать выполнение сценария при ошибке
 set -e
 
-# Проверка на наличие CAUSTIC_PATH
-if [ -z "$CAUSTIC_PATH" ]; then
-  echo "Ошибка: переменная окружения CAUSTIC_PATH не установлена."
+# Минимальный preflight: без этих компонентов Lua-часть koh не запустится.
+# Используются только встроенные команды bash, новых процессов не создаётся.
+if [ -z "${CAUSTIC_PATH:-}" ] || [ ! -d "$CAUSTIC_PATH" ]; then
+  echo "Ошибка: CAUSTIC_PATH не задан или каталог не существует." >&2
+  exit 1
+fi
+
+if ! command -v lua5.4 >/dev/null 2>&1; then
+  echo "Ошибка: lua5.4 не найден в PATH." >&2
+  exit 1
+fi
+
+if ! command -v luarocks >/dev/null 2>&1; then
+  echo "Ошибка: luarocks не найден в PATH." >&2
+  exit 1
+fi
+
+if [ ! -f "$CAUSTIC_PATH/tl_dst/caustic.lua" ]; then
+  echo "Ошибка: не найден $CAUSTIC_PATH/tl_dst/caustic.lua." >&2
   exit 1
 fi
 

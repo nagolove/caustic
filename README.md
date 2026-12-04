@@ -86,14 +86,16 @@
 
 ## Система сборки (tl_src/)
 
-CLI-утилита `koh`, написанная на Teal. Команды:
+CLI-утилита `koh`, написанная на Teal. Основные команды:
 
 | Команда | Описание |
 |---------|----------|
 | `koh init -t linux` | Скачать зависимости (первый запуск на машине) |
 | `koh build -t linux` | Собрать зависимости |
+| `koh doctor` | Проверить окружение для init/build/make (по умолчанию Linux) |
 | `koh project -n <name>` | Создать проект из шаблона |
 | `koh make` | Собрать проект; в каталоге caustic — libcaustic |
+| `koh make --dry-run` | Показать, что пересобиралось бы, без изменения файлов |
 | `koh run` | Собрать и запустить (`-d` gdb, `-r` release, `-a` без ASan) |
 | `koh tg -t win -r` | Релизная сборка → zip → Telegram-канал сборок |
 
@@ -170,3 +172,4 @@ caustic-test-<name>/    — тест
 - `KOH_MODULE_LINUX` — каталог модулей Linux (по умолчанию `modules_linux`)
 - `KOH_MODULE_WASM` — каталог модулей WASM (по умолчанию `modules_wasm`)
 - `KOH_MODULE_WIN` — каталог модулей Windows (по умолчанию `modules_windows`)
+- `KOH_MODULE_ANDROID` — каталог модулей Android (по умолчанию `modules_android`)

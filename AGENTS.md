@@ -53,24 +53,47 @@ gui); `koh_b2.h` — физика box2c (box3d подключён без обё�
 
 | Команда | Назначение |
 |---|---|
-| `make [-t T]` | сборка libcaustic или проекта из cwd |
+| `make [-t T] [--dry-run]` | сборка libcaustic/проекта или список пересборки без изменений |
 | `run [-t T]` | сборка + запуск артефакта; args после `--` |
 | `init -t <T> [-n <модуль>]` | клон зависимостей по пинам; `-t` обязателен |
-| `build -t <T> [-n <модуль>]` | сборка сторонних (обёртки из modules.tl) |
+| `build [-t T] [-n <модуль>]` | сборка сторонних модулей; `-t` по умолчанию linux |
+| `doctor [-t T]` | проверка окружения для init/build/make (по умолчанию linux) |
 | `deps [-f]` | список зависимостей (`-f` — подробно) |
-| `unit -n <имя>` | скаффолд теста `caustic-test-<имя>` рядом с caustic + сборка + запуск + регистрация в selftest.lua |
-| `selftest [--timeout N] [-f] [-n <имя>]` | прогон тестов из selftest.lua (`-f` — ещё и tests/*.sh); `-n` — только один тест, `--list` — список зарегистрированных |
-| `clean` | удалить объекты и бинарники |
-| `compile_commands` / `compile_flags` | для clangd |
-| `ctags` | теги + эмбеддинги |
+| `project -n <имя>` | создать проект из шаблона (интерактивно спрашивает artifact) |
+| `stage [-n <имя>] [-p <префикс>]` | создать сцену; без опций спрашивает имя и префикс |
+| `unit -n <имя>` | создать и прогнать munit-тест, зарегистрировать в selftest.lua |
+| `selftest [--timeout N] [-f] [-n <имя>] [--list]` | тесты selftest.lua; `-f` — tests/*.sh |
+| `test` | нативный тест; команда помечена в коде как недоделанная |
+| `clean` | удалить объектники, кэш и бинарники |
+| `dist` | скопировать artifact и assets в `dist/` |
+| `ast [-t T]` | компиляция с GCC `-fdump-tree-ssa` |
+| `compile_commands [-t T]` / `compile_flags [-t T]` | файлы для clangd |
+| `ctags [-t T]` | записать `tags.jsonl` |
 | `cppcheck [-e <шаблон>]` | статанализ проекта |
-| `snapshot` | снимок ревизий/веток дерева модулей |
-| `tg [-t T]` | сборка → zip → Telegram-канал сборок |
+| `update -n <модуль>` | обновить модуль с резервной копией |
+| `remove -n <модуль> -t <T>` | удалить модуль из дерева выбранной платформы |
+| `snapshot` | записать `snapshot.lua` с конфигурацией модулей |
+| `publish [-n <каталог>] [-b] [-y] [-r]` | публикация wasm на сайт; `-y` без подтверждения |
+| `itch [-n <имя>] [-b] [-r]` | zip-дистрибутив для itch.io |
+| `tg [-t T]` | сборка → zip/APK → Telegram-канал сборок |
+| `profile [-c tbp\|hotspots\|memory] [-f]` | профилирование AMDuProf; args после `--` |
+| `projects_make` | собрать проекты из `projects.lua` |
+| `projects_status [-g]` | lazygit для projects.lua; `-g` — `git status` |
+| `selftest_status` | lazygit для проектов из `selftest.lua` |
+| `selftest_lg` | lazygit для изменённых тестов + `git push origin master` |
+| `selftest_push` | `git push` для проектов из `selftest.lua` |
+
+`doctor` проверяет команды, env и обязательные файлы toolchain, но не
+требует уже скачанных `modules_<target>`.
+
+`make --dry-run` — режим read-only: codegen не выполняется, проект и
+libcaustic проверяются без компиляции, сохранения кэша, линковки и упаковки.
+Сочетание `--dry-run -c` запрещено.
 
 `koh tg`: креды `~/.config/koh/tg.env` (TG_API_ID/HASH/CHANNEL/PHONE),
 первый вход `koh tg --login`, состав пакета: `koh tg -t <T> --check`.
 
-Флаги сборки (make/run): `-r` release, `-c` полная пересборка, `-a` без
+Общие флаги сборки (make/run/tg): `-r` release, `-c` полная пересборка, `-a` без
 ASan, `-H` headless raylib, `-p` время этапов, `-l` LTO, `--no-codegen`.
 `run` пробрасывает код возврата артефакта и по умолчанию делает `reset`
 терминала — **агенту всегда добавлять `--no-reset`** (и `-d` для gdb).
@@ -122,7 +145,7 @@ ImGui: persistent state — `ImGuiStorage`, не static переменные; п
 - `selftest.lua` — актуальный список тест-проектов
 - `.claude/skills/` — скиллы, загружаются в сессии автоматически:
   `caustic-test-new`, `koh-selftest`, `caustic-sandbox`, `git-changelog`
-- опции команд: `tl_src/caustic.tl`, `parser_setup` (~строки 833–1079)
+- опции команд: `tl_src/caustic.tl`, `parser_setup`
 
 ## Чек-лист типовой задачи
 
