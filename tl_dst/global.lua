@@ -198,7 +198,7 @@ android_cmake_opts = "-DCMAKE_TOOLCHAIN_FILE=" .. android_ndk ..
 cmake = {
    ["linux"] = "cmake ",
    ["wasm"] = "emcmake cmake ",
-   ['win'] = host.is_windows and 'cmake ' or
+   ['win'] = host.is_windows and 'cmake -G "MSYS Makefiles" ' or
    'cmake -DCMAKE_TOOLCHAIN_FILE=' ..
    (os.getenv("CAUSTIC_PATH") or "") ..
    '/toolchain-mingw64.cmake ',

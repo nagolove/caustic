@@ -321,7 +321,7 @@ local function search_and_load_cfgs_up(fname)
    local has_stuff = 0
    local stuff = {}
 
-   if lfs.currentdir() ~= e.path_caustic then
+   if host.normalize(lfs.currentdir()) ~= host.normalize(e.path_caustic) then
       for _, cfg in ipairs(cfgs) do
          if cfg.artifact then
             assert(type(cfg.artifact) == 'string')
@@ -3470,6 +3470,12 @@ local function _build(dep)
       return
    end
 
+   if not dep.build and not dep.build_w and
+      not dep.build_win and not dep.build_android then
+      print(format("%s is header-only, skip", dep.name))
+      return
+   end
+
    ut.push_current_dir()
 
    if not dep.dir then
@@ -3773,12 +3779,9 @@ function actions.doctor(_args)
       doctor_commands(st, {
          host.lua_command, "luarocks", "cyan", "git", "make", "cmake",
          "pkg-config", "gcc", "g++", "ar", "python3", "python",
-         "autoreconf", "automake", "libtoolize",
+         "autoreconf", "automake", "libtoolize", "fd", "luajit",
+         "premake5",
       })
-
-      doctor_command(st, "fd", false)
-      doctor_command(st, "luajit", false)
-      doctor_command(st, "premake5", false)
    else
       doctor_commands(st, {
          "lua5.4", "luarocks", "cyan", "git", "make", "cmake",
@@ -5199,6 +5202,25 @@ function actions.run(_args)
    local extra = ""
    if _args.args and #_args.args > 0 then
       extra = " " .. concat(_args.args, " ")
+   end
+
+   if host.is_windows and _args.target == "win" then
+      local program = "./" .. cfgs[1].artifact .. host.exe_suffix
+      local run_args = _args.args or {}
+      if _args.debug then
+         put_gdbinit()
+         local gdb_args = { "--args", program, "--no-fork" }
+         for _, a in ipairs(run_args) do
+            insert(gdb_args, a)
+         end
+         program = "gdb"
+         run_args = gdb_args
+      end
+      local code = host.run_status(program, run_args)
+      if code ~= 0 then
+         os.exit(code > 0 and code or 1)
+      end
+      return
    end
 
    local cmd

@@ -1,5 +1,6 @@
 -- vim: fdm=marker
 require "global"
+local host = require "host"
 
 local ut = require 'utils'
 --local git = require 'git'
@@ -357,10 +358,19 @@ local function cimgui_android_display_size_patch()
 end
 
 local function build_cimgui_common(e: Env, dep: Dependency)
+    local native_win = host.is_windows and dep.target == "win"
     print('build_cimgui:', inspect(dep))
 
-    cmd_do("git submodule update --init --recursive --depth=1")
-    cmd_do("cp ../rlImGui/imgui_impl_raylib.h .")
+    if host.is_windows then
+        assert(host.run("git", {
+            "submodule", "update", "--init", "--recursive", "--depth=1",
+        }))
+        assert(host.copy_file("../rlImGui/imgui_impl_raylib.h",
+            "imgui_impl_raylib.h"))
+    else
+        cmd_do("git submodule update --init --recursive --depth=1")
+        cmd_do("cp ../rlImGui/imgui_impl_raylib.h .")
+    end
 
     -- file(GLOB) в CMakeLists.txt молча отбрасывает отсутствующие исходники
     -- и собирает неполную библиотеку (только cimgui.cpp без imgui/*.cpp).
@@ -406,10 +416,11 @@ local function build_cimgui_common(e: Env, dep: Dependency)
         printc("%{red}build_cimgui_common:bad target " .. dep.target .. "%{reset}")
         os.exit(1)
     end
-    local cxx_flags = format(
-        "-DCMAKE_CXX_FLAGS='-I%s/raylib/src -I%s/freetype/include %s'",
-        path, path, flags
-    )
+    local cxx_flags = native_win
+        and format("-DCMAKE_CXX_FLAGS=-I%s/raylib/src -I%s/freetype/include %s",
+            path, path, flags)
+        or format("-DCMAKE_CXX_FLAGS='-I%s/raylib/src -I%s/freetype/include %s'",
+            path, path, flags)
     local cmake_cmd = {
         cmake[dep.target],
         "-DIMGUI_STATIC=1",
@@ -419,12 +430,20 @@ local function build_cimgui_common(e: Env, dep: Dependency)
     if dep.target == 'wasm' then
         insert(cmake_cmd, "-DPLATFORM_WEB=1")
     end
-    insert(cmake_cmd, ".")
-    cmd_do(table.concat(cmake_cmd, " "))
-
-    local c = make[dep.target]
-    cmd_do(format("%s clean", c))
-    cmd_do(format("%s -j", c))
+    if native_win then
+        assert(host.run("cmake", {
+            "-G", "MSYS Makefiles", "-DIMGUI_STATIC=1",
+            "-DNO_FONT_AWESOME=1", cxx_flags, ".",
+        }))
+        assert(host.run("make", { "clean" }))
+        assert(host.run("make", { "-j" }))
+    else
+        insert(cmake_cmd, ".")
+        cmd_do(table.concat(cmake_cmd, " "))
+        local c = make[dep.target]
+        cmd_do(format("%s clean", c))
+        cmd_do(format("%s -j", c))
+    end
 
     -- Проверка: cimgui.a должна содержать imgui.cpp.o (GLOB нашёл
     -- сабмодуль). Без этого линковка падает на undefined reference to
@@ -435,7 +454,8 @@ local function build_cimgui_common(e: Env, dep: Dependency)
         printc("%{red}build_cimgui_common: make не создал cimgui.a%{reset}")
         os.exit(1)
     end
-    local pipe = io.popen("ar t cimgui.a 2>/dev/null")
+    local pipe = io.popen(native_win and "ar t cimgui.a"
+        or "ar t cimgui.a 2>/dev/null")
     local has_imgui = false
     for line in pipe:lines() do
         if line:match("imgui%.cpp%.o") then has_imgui = true break end
@@ -471,7 +491,12 @@ local function cimgui_after_build(_: Env, _: Dependency)
     print("cimgui_after_build:", lfs.currentdir())
     -- для wasm libcimgui.a уже собран целью 'static'; cimgui.a нет
     if lfs.attributes("cimgui.a") then
-        cmd_do("mv cimgui.a libcimgui.a")
+        if host.is_windows then
+            os.remove("libcimgui.a")
+            assert(os.rename("cimgui.a", "libcimgui.a"))
+        else
+            cmd_do("mv cimgui.a libcimgui.a")
+        end
     end
 end
 
@@ -600,7 +625,66 @@ local function build_tcc(_: Env, dep: Dependency)
     cmd_do(make[dep.target])
 end
 
+-- MinGW tmpfile() использует корень диска и на обычном пользователе получает
+-- EACCES. Заменяем его на GetTempFileNameA в текущем каталоге. Патч
+-- воспроизводится из основного репозитория и не коммитится в modules_windows.
+local function munit_native_windows_patch()
+    local fname = "munit.c"
+    local f = assert(io.open(fname, "r"))
+    local src = f:read("*a")
+    f:close()
+    if src:find('GetTempFileNameA(".", "munit"', 1, true) then
+        return
+    end
+
+    local function replace_once(old: string, new: string)
+        local i, j = src:find(old, 1, true)
+        assert(i, "munit_native_windows_patch: место не найдено: " .. old)
+        src = src:sub(1, i - 1) .. new .. src:sub(j + 1)
+    end
+
+    replace_once(
+        "  FILE* stderr_buf;\n",
+        "  FILE* stderr_buf;\n"
+        .. "#if defined(_WIN32) && defined(__MINGW32__)\n"
+        .. "  char stderr_name[MAX_PATH] = {0};\n"
+        .. "#endif\n"
+    )
+    replace_once(
+        "#if !defined(_WIN32) || defined(__MINGW32__)\n"
+        .. "  stderr_buf = tmpfile();\n"
+        .. "#else\n"
+        .. "  tmpfile_s(&stderr_buf);\n"
+        .. "#endif",
+        "#if defined(_WIN32) && defined(__MINGW32__)\n"
+        .. "  if (GetTempFileNameA(\".\", \"munit\", 0, stderr_name) != 0) {\n"
+        .. "    stderr_buf = fopen(stderr_name, \"w+b\");\n"
+        .. "  }\n"
+        .. "#elif !defined(_WIN32)\n"
+        .. "  stderr_buf = tmpfile();\n"
+        .. "#else\n"
+        .. "  tmpfile_s(&stderr_buf);\n"
+        .. "#endif"
+    )
+    replace_once(
+        "      fflush(stderr);\n    }\n\n    fclose(stderr_buf);\n  }\n}",
+        "      fflush(stderr);\n    }\n\n    fclose(stderr_buf);\n  }\n"
+        .. "#if defined(_WIN32) && defined(__MINGW32__)\n"
+        .. "  if (stderr_name[0] != '\\0') {\n"
+        .. "    remove(stderr_name);\n"
+        .. "  }\n"
+        .. "#endif\n}"
+    )
+
+    f = assert(io.open(fname, "w"))
+    f:write(src)
+    f:close()
+end
+
 local function build_munit_common(_: Env, dep: Dependency)
+    if host.is_windows and dep.target == "win" then
+        munit_native_windows_patch()
+    end
     local flags = " -std=c11 "
     if dep.target ~= 'win' then
         flags = flags .. " -fPIC "
@@ -729,6 +813,7 @@ local function build_raylib_common(_: Env, dep: Dependency)
 end
 
 local function cimgui_after_init(e: Env, dep: Dependency)
+    local native_win = host.is_windows and dep.target == "win"
 --local function cimgui_after_init(e: Env, dep: Dependency, mods: Modules)
     print("cimgui_after_init:", lfs.currentdir())
 
@@ -760,14 +845,27 @@ local function cimgui_after_init(e: Env, dep: Dependency)
 
     -- без --depth=1: cimgui пинит imgui на старый коммit (44aa9a4b), shallow
     -- тянет только верхушку docking и не находит запиненный sha
-    cmd_do('git submodule update --init --recursive')
+    if host.is_windows then
+        assert(host.run("git", { "submodule", "update", "--init", "--recursive" }))
+    else
+        cmd_do('git submodule update --init --recursive')
+    end
     ut.push_current_dir()
     chdir('generator')
 
     -- XXX: Зачем?
     local lua_path = 'LUA_PATH="./?.lua;"$LUA_PATH'
 
-    if use_freetype then
+    if host.is_windows then
+        -- generator.sh остаётся bash-скриптом и вызывается явно через bash,
+        -- без предположения, что os.execute() использует Unix-shell.
+        local targets = use_freetype
+            and "internal noimstrv freetype" or "internal noimstrv"
+        assert(host.run("bash", { "-c",
+            'export LUA_PATH="./?.lua;"$LUA_PATH; ' ..
+            'exec ./generator.sh -t "' .. targets .. '"'
+        }))
+    elseif use_freetype then
         cmd_do(lua_path .. ' ./generator.sh -t "internal noimstrv freetype"')
     else
         cmd_do(lua_path .. ' ./generator.sh -t "internal noimstrv"')
@@ -789,7 +887,8 @@ local function cimgui_after_init(e: Env, dep: Dependency)
     print("AAAAAAAAAAAAAAAAAA")
 
     -- TODO: перенести CXXFLAGS в CMAKE_CXX_FLAGS
-    local cxx_flags = "-DCMAKE_CXX_FLAGS='"
+    local cxx_flags = native_win
+        and "-DCMAKE_CXX_FLAGS=" or "-DCMAKE_CXX_FLAGS='"
 
     --local mods = modules.modules_instance()
 
@@ -843,7 +942,9 @@ local function cimgui_after_init(e: Env, dep: Dependency)
         .. " " 
         .. format('-I%s/freetype/include -I%s/raylib/src', path, path)
 
-    cxx_flags = cxx_flags .. "'"
+    if not native_win then
+        cxx_flags = cxx_flags .. "'"
+    end
 
     printc('%{blue}cxx_flags%{reset}', cxx_flags)
 
@@ -869,7 +970,20 @@ local function cimgui_after_init(e: Env, dep: Dependency)
     printc(
         "%{blue} " .. format("cmake_cmd %s", inspect(cmake_cmd)) .. " %{reset}"
     )
-    cmd_do(table.concat(cmake_cmd, " "))
+    if native_win then
+        local args = {
+            "-G", "MSYS Makefiles",
+            "-DIMGUI_STATIC=1", "-DNO_FONT_AWESOME=1", cxx_flags,
+        }
+        if use_freetype then
+            insert(args, "-DIMGUI_FREETYPE=1")
+            insert(args, "-DIMGUI_ENABLE_FREETYPE=1")
+        end
+        insert(args, ".")
+        assert(host.run("cmake", args))
+    else
+        cmd_do(table.concat(cmake_cmd, " "))
+    end
 
     local rlimgui_pattern = 
         "void%s*rlImGuiSetup(struct%s*igSetupOptions%s*%*opts);"
@@ -900,10 +1014,17 @@ local function cimgui_after_init(e: Env, dep: Dependency)
     -- не найдёт его при компиляции ../cimgui/cimgui.cpp. Абсолютные пути, как у
     -- paste_from_one_to_other выше; не полагаемся на cwd.
     local tp = e.path_abs_third_party[dep.target]
-    cmd_do("cp " .. tp .. "/rlImGui/imgui_impl_raylib.h " .. tp .. "/cimgui/")
-
-    cmd_do("ls ..")
-    cmd_do("cp -r ../rlImGui/extras/ extras")
+    if host.is_windows then
+        assert(host.copy_file(
+            tp .. "/rlImGui/imgui_impl_raylib.h",
+            tp .. "/cimgui/imgui_impl_raylib.h"
+        ))
+        assert(host.copy_dir(tp .. "/rlImGui/extras", tp .. "/cimgui/extras"))
+    else
+        cmd_do("cp " .. tp .. "/rlImGui/imgui_impl_raylib.h " .. tp .. "/cimgui/")
+        cmd_do("ls ..")
+        cmd_do("cp -r ../rlImGui/extras/ extras")
+    end
 
     ut.pop_dir()
 end
@@ -947,11 +1068,19 @@ local function build_lua_common(_: Env, dep: Dependency)
         cmd_do("make clean")
         cmd_do("make -j CFLAGS+=' -fPIC'")
     elseif dep.target == 'win' then
-        cmd_do("make clean")
-        cmd_do('make CC=x86_64-w64-mingw32-gcc '
-            .. 'AR="x86_64-w64-mingw32-ar rc" '
-            .. 'RANLIB=x86_64-w64-mingw32-ranlib '
-            .. 'MYCFLAGS="-std=c99 -DLUA_USE_WINDOWS"')
+        if host.is_windows then
+            assert(host.run("make", { "clean" }))
+            assert(host.run("make", {
+                "CC=gcc", "AR=ar rc", "RANLIB=ranlib",
+                "MYCFLAGS=-std=c99 -DLUA_USE_WINDOWS", "a",
+            }))
+        else
+            cmd_do("make clean")
+            cmd_do('make CC=x86_64-w64-mingw32-gcc '
+                .. 'AR="x86_64-w64-mingw32-ar rc" '
+                .. 'RANLIB=x86_64-w64-mingw32-ranlib '
+                .. 'MYCFLAGS="-std=c99 -DLUA_USE_WINDOWS"')
+        end
     elseif dep.target == 'android' then
         -- CFLAGS целиком: в makefile Lua стоит -march=native и
         -- readline; цель 'a' — только liblua.a, без исполняемых lua/luac
@@ -1318,7 +1447,7 @@ _modules = {
         name = "munit",
         url_action = "git",
         git_commit = "82c5f2b23ca6de0bf2e32d5bb13265b468792e36",
-        url = "git@github.com:nagolove/munit.git",
+        url = "https://github.com/nagolove/munit.git",
     },
     -- }}}
 
@@ -1332,7 +1461,8 @@ _modules = {
         build = nil,
         description = "C routines(hash containers etc)",
         dir = "uthash",
-        includes = { "uthash/include" },
+        -- В Git для Windows symlink include -> src может стать текстовым файлом.
+        includes = { host.is_windows and "uthash/src" or "uthash/include" },
         libdirs = { },
         links = {},
         links_internal = {},
@@ -1496,7 +1626,7 @@ _modules = {
         disabled = false,
         --git_branch = "caustic",
         name = "rlimgui",
-        url = "git@github.com:nagolove/rlImGui.git",
+        url = "https://github.com/nagolove/rlImGui.git",
         --url = "https://github.com/raylib-extras/rlImGui.git",
         url_action = "git",
         copy_for_wasm = true,

@@ -33,6 +33,9 @@ packages=(
     mingw-w64-x86_64-lua-luarocks
     mingw-w64-x86_64-libuv
     mingw-w64-x86_64-curl
+    mingw-w64-x86_64-fd
+    mingw-w64-x86_64-luajit
+    mingw-w64-x86_64-premake
 )
 
 echo "=== pacman: инструменты MINGW64 ==="
@@ -71,5 +74,5 @@ echo
 echo "Готово. Проверка из корня caustic:"
 echo "  export CAUSTIC_PATH=\$(pwd -W)"
 echo "  export PATH=\"\$HOME/.luarocks/bin:\$PATH\""
-echo "  cyan.bat build"
+echo "  ./cyan-msys2.sh"
 echo "  ./koh doctor -t win"

@@ -2,6 +2,11 @@
 
 
 local lfs = require("lfs")
+local uv = require("luv")
+
+
+
+
 
 
 
@@ -84,6 +89,60 @@ if is_windows and not command_exists(lua_command) then
    lua_command = "lua"
 end
 
+
+local function run_status(cmd, args)
+   local exit_code = -1
+   local process, pid = uv.spawn(cmd, {
+      args = args,
+      stdio = { 0, 1, 2 },
+      hide = true,
+   }, function(code, _)
+      exit_code = code
+   end)
+   if not process then
+      io.stderr:write("host.run: не удалось запустить " .. cmd ..
+      ", pid/error: " .. tostring(pid) .. "\n")
+      return -1
+   end
+   uv.run("default")
+   return exit_code
+end
+
+local function run(cmd, args)
+   return run_status(cmd, args) == 0
+end
+
+local function copy_file(src, dst)
+   local ok, err = uv.fs_copyfile(src, dst, nil)
+   if not ok then
+      io.stderr:write("host.copy_file: " .. src .. " -> " .. dst ..
+      ": " .. tostring(err) .. "\n")
+   end
+   return not not ok
+end
+
+local function copy_dir(src, dst)
+   local attr = lfs.attributes(src)
+   if not attr then
+      return false
+   end
+   if attr.mode == "file" then
+      return copy_file(src, dst)
+   end
+   if attr.mode ~= "directory" then
+      return false
+   end
+   lfs.mkdir(dst)
+   for entry in lfs.dir(src) do
+      if entry ~= "." and entry ~= ".." then
+         if not copy_dir(src .. "/" .. entry, dst .. "/" .. entry) then
+            return false
+         end
+      end
+   end
+   return true
+end
+
 local M = {
    kind = is_windows and "windows" or "linux",
    is_windows = is_windows,
@@ -94,6 +153,10 @@ local M = {
    normalize = normalize,
    is_root = is_root,
    command_exists = command_exists,
+   run = run,
+   run_status = run_status,
+   copy_file = copy_file,
+   copy_dir = copy_dir,
 }
 
 return M

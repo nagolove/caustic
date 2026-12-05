@@ -52,6 +52,15 @@ CAUSTIC_NATIVE_PATH="$CAUSTIC_PATH"
 if [ "${MSYSTEM:-}" = "MINGW64" ]; then
   CAUSTIC_NATIVE_PATH=$(cygpath -m "$CAUSTIC_PATH")
   LUAROCKS_BIN=$(cygpath -u -p "$LUAROCKS_BIN")
+  # /etc/profile задаёт TMP=/tmp для MSYS-программ. Нативный Windows CRT
+  # трактует его как корень диска, поэтому tmpfile() может не создать файл.
+  if [ -n "${ORIGINAL_TMP:-}" ]; then
+    TMP=$(cygpath -m "$ORIGINAL_TMP")
+  elif [ -n "${USERPROFILE:-}" ]; then
+    TMP=$(cygpath -m "$USERPROFILE/AppData/Local/Temp")
+  fi
+  export TMP
+  export TEMP="$TMP"
 fi
 
 # Добавляем tl_dst/?.lua в путь
