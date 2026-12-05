@@ -36,9 +36,11 @@ return {
                         local f = assert(io.open(fname, "r"))
                         local text = f:read("*a")
                         f:close()
+                        -- Два пробела после const повторяют вывод
+                        -- sed-версии, чтобы codegen не давал diff на Linux.
                         text = text:gsub(
                             "const unsigned char ___tl_dst_tabular_lua",
-                            "const char ___tl_dst_tabular_lua"
+                            "const  char ___tl_dst_tabular_lua"
                         )
                         f = assert(io.open(fname, "w"))
                         f:write(text)
