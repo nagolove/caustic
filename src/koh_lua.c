@@ -727,30 +727,46 @@ const char *L_stack_dump(lua_State *lua) {
     static char ret[1024] = {0, };
     memset(ret, 0, sizeof(ret));
     char *ptr = ret;
+    char *end = ret + sizeof(ret) - 1;
     int top = lua_gettop(lua);
     for (int i = 1; i <= top; i++) {
+        if (ptr >= end)
+            break;
         int t = lua_type(lua, i);
-        int max_chars = sizeof(ret) - (ptr - ret) - 1; // -1 is random value
+        int max_chars = end - ptr;
+        int written = 0;
         switch (t) {
             case LUA_TUSERDATA: 
-                ptr += snprintf(
+                written = snprintf(
                     ptr, max_chars, "userdata %p", lua_topointer(lua, i)
                 );
                 break;
             case LUA_TSTRING: 
-                ptr += snprintf(ptr, max_chars, "’%s’", lua_tostring(lua, i));
+                written = snprintf(
+                    ptr, max_chars, "’%s’", lua_tostring(lua, i)
+                );
                 break;
             case LUA_TBOOLEAN: 
-                ptr += snprintf(ptr, max_chars, lua_toboolean(lua, i) ? "true" : "false");
+                written = snprintf(
+                    ptr, max_chars, "%s",
+                    lua_toboolean(lua, i) ? "true" : "false"
+                );
                 break;
             case LUA_TNUMBER: 
-                ptr += snprintf(ptr, max_chars, "%g", lua_tonumber(lua, i));
+                written = snprintf(ptr, max_chars, "%g", lua_tonumber(lua, i));
                 break;
             default: 
-                ptr += snprintf(ptr, max_chars, "%s", lua_typename(lua, t));
+                written = snprintf(
+                    ptr, max_chars, "%s", lua_typename(lua, t)
+                );
                 break;
         }
-        ptr += snprintf(ptr, max_chars, " "); 
+        // snprintf() возвращает длину без учета усечения. Не давать
+        // ptr выйти за пределы буфера, иначе следующий вызов snprintf
+        // получит отрицательный max_chars и запишет за границу.
+        ptr += written < max_chars ? written : max_chars;
+        if (ptr < end)
+            *ptr++ = ' ';
     }
     return ret;
 }
