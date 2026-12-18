@@ -1,6 +1,6 @@
 # AGENTS.md — caustic для opencode-агента
 
-C-фреймворк для 2D-игр: raylib + cimgui, ECS (`koh_ecs`), сцены
+C-фреймворк для уникальных bld.tlигр: raylib + cimgui, ECS (`koh_ecs`), сцены
 (`koh_stages`), физика box2c (`koh_b2`) и box3d (v0.1.0).
 Кросс-компиляция: linux, win (MinGW), wasm (Emscripten), android (NDK).
 Комментарии, коммиты и объяснения — на русском.
@@ -132,7 +132,7 @@ ASan, `-H` headless raylib, `-p` время этапов, `-l` LTO, `--no-codege
 C99/C11, таб-отступы, префикс `koh_`, заголовки `#pragma once`.
 ImGui: persistent state — `ImGuiStorage`, не static переменные; паттерн
 `koh_gui_combo` не использовать.
-Из глобальных конвенций (`~/.claude/CLAUDE.md`): комментарии на русском;
+Из глобальных конвенций (`~/.config/opencode/AGENTS.md`): комментарии на русском;
 строки ≤85 (жёсткий лимит 100); сигнатуры ≤120; константы — `enum`
 вместо `#define`; метки igCheckbox/igSlider* — имя переменной; ссылки
 `file:line` — относительные от cwd сессии. Новые файлы — через временный
@@ -143,7 +143,7 @@ ImGui: persistent state — `ImGuiStorage`, не static переменные; п
 - `notes/CLAUDE.md` — архив прежней документации (содержимое влито
   в этот файл)
 - `selftest.lua` — актуальный список тест-проектов
-- `.claude/skills/` — скиллы, загружаются в сессии автоматически:
+- `.opencode/skills/` — скиллы, загружаются в сессии автоматически:
   `caustic-test-new`, `koh-selftest`, `caustic-sandbox`, `git-changelog`
 - опции команд: `tl_src/caustic.tl`, `parser_setup`
 
