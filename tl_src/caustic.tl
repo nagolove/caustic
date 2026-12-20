@@ -873,10 +873,14 @@ local parser_setup: {string:ParserSetup} = {
         summary = [[создать тестовый каталог caustic-test-<name> (munit)]]
     },
 
-    update = {
-        summary = "обновить зависимость с резервной копией",
-        options = { opt_dep },
-    },
+    -- Команда отключена: хук dep.update есть только у box2c, чекаут пина
+    -- делает сама сборка (build_box2c_common), для остальных модулей --
+    -- молчаливый no-op. Обновление модулей -- секция «Обновление модуля
+    -- для платформы» в AGENTS.md.
+    -- update = {
+    --     summary = "обновить зависимость с резервной копией",
+    --     options = { opt_dep },
+    -- },
 
     build = {
         summary = "собрать зависимости",
@@ -1803,8 +1807,6 @@ static void stage_$stage$_update(Stage_$Stage$ *st) {
 }
 
 static void stage_$stage$_gui(Stage_$Stage$ *st) {
-    trace("stage_$stage$_gui:\n");
-
     ImGuiWindowFlags wnd_flags = ImGuiWindowFlags_AlwaysAutoResize;
     igBegin("$stage$", NULL, wnd_flags);
     igEnd();
