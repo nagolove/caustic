@@ -4,7 +4,6 @@
 
 /*#include "body.h"*/
 #include "box2d/box2d.h"
-#include "TaskScheduler_c.h"
 
 #include "koh_common.h"
 #include "raylib.h"
@@ -29,10 +28,6 @@ inline static Color b2Color_to_Color(b2HexColor c) {
 typedef struct WorldCtx {
     // Настройка шага симуляции
     int32_t             substeps;
-
-    // Пулы задач и распределитель времени
-    enkiTaskSet         *task_set;
-    enkiTaskScheduler   *task_shed;
 
     b2WorldDef          world_def;
     b2DebugDraw         world_dbg_draw;

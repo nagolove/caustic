@@ -1490,24 +1490,26 @@ _modules = {
 
 
 
-   {
-      disabled = false,
-      copy_for_wasm = true,
-      build = build_with_cmake_common,
-      build_w = build_with_cmake_common,
-      build_win = build_with_cmake_common,
-      build_android = build_with_cmake_common,
-      description = "task sheduler, used by box2d",
-      dir = "enkits",
-      includes = { "enkits/src" },
-      libdirs = { "enkits" },
-      links = { "enkiTS" },
-      links_internal = { "libenkiTS.a" },
-      name = "enkits",
-      url_action = "git",
-      git_commit = "6474b35323af3714207f706bea5f791fd86eedeb",
-      url = "https://github.com/dougbinks/enkiTS.git",
-   },
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

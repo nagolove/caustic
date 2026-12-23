@@ -1489,6 +1489,7 @@ _modules = {
     -- }}}
     --]]
 
+    --[[
     -- {{{ enkits
     {
         disabled = false,
@@ -1509,6 +1510,7 @@ _modules = {
         url = "https://github.com/dougbinks/enkiTS.git",
     },
     -- }}}
+    --]]
 
     --[[
     -- {{{ enet

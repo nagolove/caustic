@@ -1084,16 +1084,6 @@ void world_shutdown(struct WorldCtx *wctx) {
         return;
     }
 
-    if (wctx->task_set) {
-        enkiDeleteTaskSet(wctx->task_shed, wctx->task_set);
-        wctx->task_set = NULL;
-    }
-
-    if (wctx->task_shed) {
-        enkiDeleteTaskScheduler(wctx->task_shed);
-        wctx->task_shed = NULL;
-    }
-
     b2WorldId zero_world = {};
     if (!memcmp(&wctx->world, &zero_world, sizeof(zero_world))) {
         b2DestroyWorld(wctx->world);
