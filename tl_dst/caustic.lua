@@ -4721,7 +4721,11 @@ function sub_make(
 
 
 
-      "-std=gnu23",
+
+
+
+
+      "-std=gnu2x",
 
    }
 
