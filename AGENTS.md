@@ -1,6 +1,6 @@
 # AGENTS.md — caustic для opencode-агента
 
-C-фреймворк для уникальных bld.tlигр: raylib + cimgui, ECS (`koh_ecs`), сцены
+C-фреймворк для уникальных игр: raylib + cimgui, ECS (`koh_ecs`), сцены
 (`koh_stages`), физика box2c (`koh_b2`) и box3d (v0.1.0).
 Кросс-компиляция: linux, win (MinGW), wasm (Emscripten), android (NDK).
 Комментарии, коммиты и объяснения — на русском.
@@ -45,7 +45,8 @@ gui); `koh_b2.h` — физика box2c (box3d подключён без обё�
 `caustic-test-b3`); `koh_input.h` — ввод; `koh_camera.h` — камера;
 `koh_tmr.h` — таймеры; `koh_resource.h` — кэш/асинхронная загрузка
 ресурсов; `koh_routine.h` — рутины (цвета, значения → строки);
-`koh_lua.h` — скриптинг.
+`koh_lua.h` — скриптинг; `koh_sdf_text.h` — SDF-шрифты и обводка;
+`koh_text_fx.h` — независимые физические плашки с текстом и подсказкой.
 
 ## Команды koh
 
