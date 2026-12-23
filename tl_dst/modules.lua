@@ -1446,7 +1446,7 @@ _modules = {
       links_internal = {},
       name = "munit",
       url_action = "git",
-      git_commit = "82c5f2b23ca6de0bf2e32d5bb13265b468792e36",
+      git_commit = "ab289bb74722cddd3fdccde764552a8572687d31",
       url = "https://github.com/nagolove/munit.git",
    },
 
@@ -1969,8 +1969,8 @@ _modules = {
       description = "библиотека для генерации текстур алгоритмом WaveFunctionCollapse",
       name = 'wfc',
       url_action = "git",
-      git_commit = "765e8147607697014034e81ff398084ad653be84",
-      url = "https://github.com/krychu/wfc.git",
+      git_commit = "f7c3fb76d55405932a6d443a311348019b632886",
+      url = "https://github.com/nagolove/wfc-avx.git",
    },
 
 
