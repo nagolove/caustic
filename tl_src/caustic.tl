@@ -4714,12 +4714,14 @@ function sub_make(
 
     local flags: {string} = { 
         -- {{{
-        -- Ошибки сборки с флагом последней версии языка C
-        -- Отсутствуют разные функции стандартной библиотеки
-        --"-std=c2x",
-        --"-DUSE_C2X_HACKS",
-        --"-D_USE_MATH_DEFINES",
-        --"-D__USE_MISC",
+        -- Строгий -std=c2x/c23 ломал сборку: отсутствовали разные
+        -- функции стандартной библиотеки. Поэтому именно gnu23 —
+        -- C23 с GNU-расширениями. Де-факто фиксация статуса-кво:
+        -- дефолт gcc 16 и так gnu23, флаг защищает от будущих смен
+        -- дефолта и явно включает C23 для clang-таргетов (wasm,
+        -- android). Для .cpp пропускается в gather_tasks —
+        -- невалиден для C++.
+        "-std=gnu23",
         -- }}}
     }
 
@@ -4928,7 +4930,11 @@ function sub_make(
             end
 
             for _, flag in ipairs(flags) do
-                table.insert(args, flag)
+                -- -std=gnu23 невалиден для C++: clang (wasm/android)
+                -- падает с ошибкой, gcc лишь предупреждает
+                if not (ext == "cpp" and flag == "-std=gnu23") then
+                    table.insert(args, flag)
+                end
             end
 
             local function add_args(field: string, prefix: string)

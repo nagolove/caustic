@@ -4712,7 +4712,7 @@ function sub_make(
       table.insert(includes, "-I" .. v)
    end
 
-   local flags = {}
+   local flags = {
 
 
 
@@ -4721,7 +4721,9 @@ function sub_make(
 
 
 
+      "-std=gnu23",
 
+   }
 
 
 
@@ -4928,7 +4930,11 @@ function sub_make(
          end
 
          for _, flag in ipairs(flags) do
-            table.insert(args, flag)
+
+
+            if not (ext == "cpp" and flag == "-std=gnu23") then
+               table.insert(args, flag)
+            end
          end
 
          local function add_args(field, prefix)
