@@ -9,6 +9,7 @@
 // изменяемого состояния между экземплярами нет. Рисование выполняется в
 // текущей камере вызывающей сцены.
 
+#include "box2d/box2d.h"
 #include "koh_sdf_text.h"
 #include "raylib.h"
 #include <stdbool.h>
@@ -74,7 +75,47 @@ bool text_fx_is_visible(const TextFx *fx);
 bool text_fx_is_expired(const TextFx *fx);
 
 // dt == 0 полностью останавливает физику, таймаут и fade подсказки.
+// Оркестратор: before + шаги + нормировка скорости + after в одном
+// вызове — режим «летающей» плашки со speed и spin.
 void text_fx_update(TextFx *fx, float dt, Rectangle view);
+
+// Фазовый режим: сцена ведёт физику плашки сама (джоинты, силы).
+// Порядок в кадре: update_before -> свои воздействия -> step ->
+// update_after. В отличие от оркестратора скорость и вращение
+// плашки не нормируются — движение полностью отдано сцене.
+// Таймаут show_time и страховка возврата в зону (телепорт в центр
+// view со сбросом поворота) работают как обычно, внутри before.
+void text_fx_update_before(TextFx *fx, float dt, Rectangle view);
+
+// Шаг мира с аккумулятором; true — выполнен хотя бы один шаг.
+bool text_fx_step(TextFx *fx, float dt);
+
+// Завершение кадра: плашка в TEXT_FX_LEAVING считается улетевшей
+// и уничтожается.
+void text_fx_update_after(TextFx *fx, Rectangle view);
+
+// Доступ к внутреннему миру и телу плашки — для навешивания
+// джоинтов и применения сил из сцены. Мир живёт от new до free;
+// id плашки — от show до hide или улёта: show пересоздаёт тело,
+// сцене нужно перевесить свои джоинты по факту каждого show.
+// Разрушение тела плашки или стен убивает присоединённые к ним
+// джоинты автоматически; собственные тела сцены в этом мире
+// она разрушает сама. free уничтожает мир целиком.
+b2WorldId text_fx_world(const TextFx *fx);
+b2BodyId  text_fx_plate(const TextFx *fx);
+
+// Текущий размер плашки, px — для расчёта якорей и лимитов.
+Vector2 text_fx_plate_size(const TextFx *fx);
+
+// Альфа экземпляра 0..1: умножается в draw на альфу плашки, текста
+// и подсказки (настройки не мутируются). Кривую ведёт сцена
+// (immediate mode): появление и исчезание — по своим таймерам.
+// show сбрасывает в 1; без вызовов set поведение прежнее.
+void text_fx_alpha_set(TextFx *fx, float alpha);
+float text_fx_alpha(const TextFx *fx);
+
+// Фиксированный шаг мира TextFx, с.
+float text_fx_step_dt(void);
 void text_fx_draw(TextFx *fx);
 
 // Виджеты допускают несколько экземпляров: label должен быть уникальным.

@@ -38,6 +38,7 @@ struct TextFx {
 	b2BodyId   plate;
 	b2ShapeId  plate_shape;
 	Vector2    plate_size;
+	float      alpha;       // множитель альфы, ведёт сцена
 	TextFxState st;
 	float      t;
 	float      acc;
@@ -426,6 +427,7 @@ TextFx *text_fx_new(const char *font_path, const TextFxSettings *settings) {
 	fx->world = b2CreateWorld(&wd);
 	fx->walls = b2_nullBodyId;
 	fx->plate = b2_nullBodyId;
+	fx->alpha = 1.f;  // calloc даёт 0 — без анимации плашка видима
 	fx->st = TEXT_FX_HIDDEN;
 	fx->expired = true;
 	fx->sh = sdf_shader_load();
@@ -454,6 +456,9 @@ static void show_common(TextFx *fx, Rectangle view) {
 	fx->view = view;
 	walls_create(fx, rect_expand(view, fx->settings.margin));
 	plate_create(fx, rect_center(view));
+	// Новый показ — альфа полная; fade-in сцена включает сама,
+	// сразу после show переведя её в 0
+	fx->alpha = 1.f;
 	fx->st = TEXT_FX_SHOWN;
 	fx->t = 0.f;
 	fx->acc = 0.f;
@@ -552,7 +557,7 @@ static void hint_update(TextFx *fx) {
 	fx->hint_amount = fminf(1.f, amount);
 }
 
-void text_fx_update(TextFx *fx, float dt, Rectangle view) {
+void text_fx_update_before(TextFx *fx, float dt, Rectangle view) {
 	if (!fx) return;
 	fx->view = view;
 	if (fx->st == TEXT_FX_HIDDEN) return;
@@ -569,7 +574,10 @@ void text_fx_update(TextFx *fx, float dt, Rectangle view) {
 		if (s->show_time > 0.f && fx->t >= s->show_time)
 			leave(fx);
 	}
+}
 
+bool text_fx_step(TextFx *fx, float dt) {
+	if (!fx || fx->st == TEXT_FX_HIDDEN) return false;
 	fx->acc += dt;
 	int steps = 0;
 	while (fx->acc >= TFX_STEP && steps < TFX_MAX_STEPS) {
@@ -578,14 +586,53 @@ void text_fx_update(TextFx *fx, float dt, Rectangle view) {
 		steps++;
 	}
 	if (steps == TFX_MAX_STEPS) fx->acc = 0.f;
+	return steps > 0;
+}
 
-	if (fx->st == TEXT_FX_SHOWN) {
-		plate_keep_motion(fx);
-	} else if (fx->st == TEXT_FX_LEAVING && plate_gone(fx, view)) {
+void text_fx_update_after(TextFx *fx, Rectangle view) {
+	if (!fx || fx->st == TEXT_FX_HIDDEN) return;
+	if (fx->st == TEXT_FX_LEAVING && plate_gone(fx, view)) {
 		plate_destroy(fx);
 		fx->st = TEXT_FX_HIDDEN;
 		fx->expired = true;
 	}
+}
+
+void text_fx_update(TextFx *fx, float dt, Rectangle view) {
+	if (!fx) return;
+	text_fx_update_before(fx, dt, view);
+	if (fx->st == TEXT_FX_HIDDEN) return;
+	text_fx_step(fx, dt);
+	// Нормировка скорости и вращения — только в оркестраторе:
+	// фазовый режим оставляет движение плашки сцене
+	if (fx->st == TEXT_FX_SHOWN)
+		plate_keep_motion(fx);
+	text_fx_update_after(fx, view);
+}
+
+b2WorldId text_fx_world(const TextFx *fx) {
+	return fx ? fx->world : b2_nullWorldId;
+}
+
+b2BodyId text_fx_plate(const TextFx *fx) {
+	return fx ? fx->plate : b2_nullBodyId;
+}
+
+Vector2 text_fx_plate_size(const TextFx *fx) {
+	return fx ? fx->plate_size : (Vector2){};
+}
+
+float text_fx_step_dt(void) {
+	return TFX_STEP;
+}
+
+void text_fx_alpha_set(TextFx *fx, float alpha) {
+	if (!fx) return;
+	fx->alpha = fminf(1.f, fmaxf(0.f, alpha));
+}
+
+float text_fx_alpha(const TextFx *fx) {
+	return fx ? fx->alpha : 1.f;
 }
 
 void text_fx_draw(TextFx *fx) {
@@ -598,25 +645,39 @@ void text_fx_draw(TextFx *fx) {
 	b2Vec2 p = b2Body_GetPosition(fx->plate);
 	const float angle = b2Rot_GetAngle(b2Body_GetRotation(fx->plate));
 
+	// Альфа экземпляра — в локальные копии цветов: настройки
+	// остаются нетронутыми (GUI и экспорт видят исходные значения)
+	Color plate_color = s->plate_color;
+	Color text_color = s->text_color;
+	plate_color.a = (unsigned char)(plate_color.a * fx->alpha);
+	text_color.a = (unsigned char)(text_color.a * fx->alpha);
+
 	rlPushMatrix();
 	rlTranslatef(p.x, p.y, 0.f);
 	rlRotatef(angle * RAD2DEG, 0.f, 0.f, 1.f);
 
 	Rectangle plate = { -sz.x / 2.f, -sz.y / 2.f, sz.x, sz.y };
-	DrawRectangleRounded(plate, s->roundness, TFX_ROUND_SEGS, s->plate_color);
+	DrawRectangleRounded(plate, s->roundness, TFX_ROUND_SEGS, plate_color);
 
 	if (fx->font.loaded) {
 		const SdfFont *f = &fx->font;
-		sdf_shader_begin(&fx->sh, &s->sdf_style, f->em_px, f->spread);
+		// Обводка гасится вместе с текстом: локальная копия стиля
+		// с умноженной альфой, настройки не мутируются. Иначе кайма
+		// (outline_color.a) остаётся непрозрачной и текст висит
+		// в воздухе при alpha = 0
+		SdfStyle style = s->sdf_style;
+		style.outline_color.a =
+			(unsigned char)(style.outline_color.a * fx->alpha);
+		sdf_shader_begin(&fx->sh, &style, f->em_px, f->spread);
 		const float y = plate.y + s->padding.y;
 		Vector2 main_pos = { -main_size.x / 2.f, y };
 		DrawTextEx(
 			f->font, fx->text, main_pos, font_px,
-			s->text_spacing, s->text_color
+			s->text_spacing, text_color
 		);
 
 		if (has_hint(fx) && fx->hint_amount > 0.f) {
-			Color hc = s->text_color;
+			Color hc = text_color;
 			hc.a = (unsigned char)(hc.a * fx->hint_amount * s->hint_alpha);
 			Vector2 hint_pos = {
 				-hint_size.x / 2.f, y + main_size.y + s->hint_gap
