@@ -65,6 +65,33 @@ local function box2c_checkout_pin(dep)
 end
 
 
+
+
+
+
+
+
+
+local raylib_disabled_formats = {
+   "SUPPORT_FILEFORMAT_JPG",
+   "SUPPORT_FILEFORMAT_GIF",
+   "SUPPORT_FILEFORMAT_QOI",
+   "SUPPORT_FILEFORMAT_MP3",
+   "SUPPORT_FILEFORMAT_XM",
+   "SUPPORT_FILEFORMAT_MOD",
+   "SUPPORT_FILEFORMAT_QOA",
+}
+
+
+local function raylib_disable_defines()
+   local t = {}
+   for _, name in ipairs(raylib_disabled_formats) do
+      insert(t, "-D" .. name .. "=0")
+   end
+   return table.concat(t, " ")
+end
+
+
 local function update_box2c(e, dep)
    ut.push_current_dir()
    local ok
@@ -101,10 +128,24 @@ local function build_physfs(_, dep)
    cmd_do("make clean")
 
 
+
+
+   local archives = {
+      "ZIP=ON",
+      "7Z=OFF", "GRP=OFF", "WAD=OFF", "CSM=OFF", "HOG=OFF", "MVL=OFF",
+      "QPAK=OFF", "ROFS=OFF", "SLB=OFF", "ISO9660=OFF", "VDF=OFF",
+      "LECARCHIVES=OFF", "POD=OFF",
+   }
+   local opts = {}
+   for _, o in ipairs(archives) do
+      insert(opts, "-DPHYSFS_ARCHIVE_" .. o)
+   end
    cmd_do(cmake[dep.target] ..
    " -DPHYSFS_BUILD_STATIC=ON" ..
    " -DPHYSFS_BUILD_SHARED=OFF" ..
-   " -DPHYSFS_BUILD_TEST=OFF .")
+   " -DPHYSFS_BUILD_TEST=OFF " ..
+   table.concat(opts, " ") ..
+   " .")
    cmd_do(make[dep.target])
 end
 
@@ -710,12 +751,15 @@ local function build_raylib_common(_, dep)
    if dep.target == 'linux' then
       print("build_raylib_common: lfs.cwd", lfs.currentdir())
 
+      local defs = raylib_disable_defines()
+
 
       local ch = {}
       insert(ch, "-DPLATFORM=Memory ")
       insert(ch, "-DGRAPHICS=GRAPHICS_API_OPENGL_SOFTWARE ")
       insert(ch, "-DBUILD_EXAMPLES=OFF ")
       insert(ch, "-DCMAKE_BUILD_TYPE=Release")
+      insert(ch, " -DCMAKE_C_FLAGS='" .. defs .. "'")
       local ah = "cmake " .. table.concat(ch, " ") .. " ."
       print("build_raylib_common: headless arguments'", ah, "'")
       cmd_do(ah)
@@ -730,6 +774,7 @@ local function build_raylib_common(_, dep)
       insert(c, "-DPLATFORM=Desktop ")
       insert(c, "-DBUILD_EXAMPLES=OFF ")
       insert(c, "-DCMAKE_BUILD_TYPE=Release")
+      insert(c, " -DCMAKE_C_FLAGS='" .. defs .. "'")
       local a = "cmake " .. table.concat(c, " ") .. " ."
       print("build_raylib_common: desktop arguments'", a, "'")
       cmd_do(a)
@@ -751,7 +796,8 @@ local function build_raylib_common(_, dep)
 
 
 
-      local ccf = 'CUSTOM_CFLAGS="-pthread -matomics -mbulk-memory"'
+      local ccf = 'CUSTOM_CFLAGS="-pthread -matomics -mbulk-memory ' ..
+      raylib_disable_defines() .. '"'
       local cmd = format(
       "make %s PLATFORM=PLATFORM_WEB EMSDK_PATH=%s", ccf, EMSDK)
 
@@ -765,6 +811,7 @@ local function build_raylib_common(_, dep)
       insert(c, "-DPLATFORM=Desktop ")
       insert(c, "-DBUILD_EXAMPLES=OFF ")
       insert(c, "-DCMAKE_BUILD_TYPE=Release")
+      insert(c, " -DCMAKE_C_FLAGS='" .. raylib_disable_defines() .. "'")
       local a = cmake[dep.target] ..
       table.concat(c, " ") .. " ."
       cmd_do(a)
@@ -781,6 +828,7 @@ local function build_raylib_common(_, dep)
          "ANDROID_ARCH=arm64",
          "ANDROID_API_VERSION=" .. tostring(android_api),
          "GRAPHICS=GRAPHICS_API_OPENGL_ES3",
+         'CUSTOM_CFLAGS="' .. raylib_disable_defines() .. '"',
       }
       local cmd = table.concat(args, " ")
       cmd_do(cmd .. " clean")
