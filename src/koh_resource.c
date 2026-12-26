@@ -541,11 +541,8 @@ Texture reslist_load_texture(
     char dds_path[256] = {0};
     const char *ext = GetFileExtension(load_path);
     if (strcmp(ext, ".png") == 0) {
-        snprintf(
-            dds_path, sizeof(dds_path),
-            "%.*s.dds",
-            (int)(strlen(load_path) - 4), load_path
-        );
+        int len = strlen(load_path) - 4;
+        snprintf( dds_path, sizeof(dds_path), "%.*s.dds", len, load_path);
     }
 
     void *buf = NULL;
